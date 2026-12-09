@@ -121,8 +121,29 @@ function serializeDataEnvelope(envelope: DataEnvelope) {
   return JSON.stringify(envelope);
 }
 
-function deserializeDataEnvelope(raw: string) {
-  return JSON.parse(raw) as DataEnvelope;
+/** Parses and shape-checks a data-channel message; peers are not trusted. */
+function parseInboundEnvelope(raw: string): DataEnvelope | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== "object") return null;
+  const envelope = value as Record<string, unknown>;
+  if (typeof envelope.authorSessionId !== "string" || envelope.authorSessionId.length > 128) return null;
+  if (envelope.kind === "doc_state" || envelope.kind === "doc_update") {
+    return typeof envelope.update === "string" ? (envelope as unknown as DataEnvelope) : null;
+  }
+  if (envelope.kind === "cursor") {
+    const { x, y, active } = envelope;
+    const valid =
+      typeof x === "number" && Number.isFinite(x) &&
+      typeof y === "number" && Number.isFinite(y) &&
+      typeof active === "boolean";
+    return valid ? (envelope as unknown as DataEnvelope) : null;
+  }
+  return null;
 }
 
 function encodeUpdate(update: Uint8Array) {
@@ -170,6 +191,7 @@ export class FlowPlanPeerSession {
   private readonly pendingIceCandidates = new Map<string, RTCIceCandidateInit[]>();
   private readonly pendingIceTimers = new Map<string, number>();
   private ws: WebSocket | null = null;
+  private hostSessionId: string | null = null;
   private destroyed = false;
   private roomClosed = false;
   private reconnectAttempts = 0;
@@ -332,6 +354,7 @@ export class FlowPlanPeerSession {
         this.clearHeartbeatTimeout();
         return;
       case "presence": {
+        this.hostSessionId = message.hostSessionId;
         const participants = message.participants.map((participant) => ({
           ...participant,
           isSelf: participant.sessionId === this.session.selfSessionId,
@@ -445,14 +468,18 @@ export class FlowPlanPeerSession {
     channel.onmessage = (event) => {
       if (this.destroyed) return;
       try {
-        const envelope = deserializeDataEnvelope(String(event.data));
+        const raw = String(event.data);
+        if (byteLength(raw) > MAX_DATA_CHANNEL_MESSAGE_BYTES) return;
+        const envelope = parseInboundEnvelope(raw);
+        if (!envelope) return;
+        // Only the host relays other peers' changes, so only the host may name
+        // another author. Anyone else is credited as themselves.
+        const authorSessionId = peerId === this.hostSessionId ? envelope.authorSessionId : peerId;
         if (envelope.kind === "doc_state" || envelope.kind === "doc_update") {
-          this.onDocUpdate(decodeUpdate(envelope.update), peerId, envelope.authorSessionId, envelope.kind);
+          this.onDocUpdate(decodeUpdate(envelope.update), peerId, authorSessionId, envelope.kind);
           return;
         }
-        if (envelope.kind === "cursor") {
-          this.onCursor({ x: envelope.x, y: envelope.y, active: envelope.active }, peerId, envelope.authorSessionId);
-        }
+        this.onCursor({ x: envelope.x, y: envelope.y, active: envelope.active }, peerId, authorSessionId);
       } catch (error) {
         if (this.destroyed) return;
         this.onError?.(error instanceof Error ? error.message : "Invalid peer data");

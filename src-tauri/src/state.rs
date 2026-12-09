@@ -15,32 +15,29 @@ pub struct Position {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[derive(Default)]
 pub struct AppState {
+    #[serde(default)]
     pub plans: Vec<Plan>,
+    #[serde(default)]
     pub feedbacks: Vec<Feedback>,
     #[serde(default)]
     pub positions: HashMap<String, HashMap<String, Position>>,
-}
-
-impl Default for AppState {
-    fn default() -> Self {
-        Self {
-            plans: Vec::new(),
-            feedbacks: Vec::new(),
-            positions: HashMap::new(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     pub id: String,
+    #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub icon: String,
+    #[serde(default)]
     pub description: String,
+    #[serde(default)]
     pub steps: Vec<Card>,
+    #[serde(default)]
     pub created_at: u64,
     #[serde(default)]
     pub pinned: bool,
@@ -58,12 +55,17 @@ pub struct FileChange {
 #[serde(rename_all = "camelCase")]
 pub struct Card {
     pub id: String,
+    #[serde(default)]
     pub title: String,
+    #[serde(default)]
     pub description: String,
     #[serde(rename = "type")]
     pub card_type: CardType,
+    #[serde(default)]
     pub repo: String,
+    #[serde(default)]
     pub files: Vec<String>,
+    #[serde(default)]
     pub dependencies: Vec<String>,
     #[serde(default)]
     pub file_changes: HashMap<String, FileChange>,
@@ -110,6 +112,10 @@ pub enum FeedbackType {
 }
 
 fn state_dir() -> PathBuf {
+    // FLOWPLAN_STATE_DIR lets tests (and power users) keep state elsewhere.
+    if let Some(dir) = std::env::var_os("FLOWPLAN_STATE_DIR") {
+        return PathBuf::from(dir);
+    }
     dirs::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".plan-visual-planner")
@@ -119,35 +125,180 @@ fn state_file() -> PathBuf {
     state_dir().join("state.json")
 }
 
-pub fn load_state() -> AppState {
-    let path = state_file();
-    if path.exists() {
-        match std::fs::read_to_string(&path) {
-            Ok(data) => serde_json::from_str(&data).unwrap_or_default(),
-            Err(_) => AppState::default(),
-        }
-    } else {
-        AppState::default()
+/// Ids are used in file names (history) and come from agents and peers, so they
+/// must never contain path separators or other surprising characters.
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+static STARTUP_WARNING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// A warning produced while loading state (e.g. a corrupt state file that was
+/// set aside). Returned once, so the UI can show it on startup.
+pub fn take_startup_warning() -> Option<String> {
+    STARTUP_WARNING.lock().ok().and_then(|mut w| w.take())
+}
+
+pub fn set_startup_warning(message: String) {
+    eprintln!("[flowplan] {message}");
+    if let Ok(mut w) = STARTUP_WARNING.lock() {
+        *w = Some(match w.take() {
+            Some(previous) => format!("{previous}\n\n{message}"),
+            None => message,
+        });
     }
 }
 
-/// Save state without recording history (for manual UI edits)
-#[allow(dead_code)]
-pub fn save_state_no_history(state: &AppState) {
-    let dir = state_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let path = state_file();
-    if let Ok(data) = serde_json::to_string_pretty(state) {
-        let _ = std::fs::write(path, data);
+/// Moves an unreadable file aside so the next save cannot overwrite it.
+fn quarantine_corrupt_file(path: &std::path::Path, error: &str) {
+    let backup = path.with_extension(format!("json.corrupt-{}", now_millis()));
+    match std::fs::rename(path, &backup) {
+        Ok(()) => set_startup_warning(format!(
+            "FlowPlan could not read {} ({error}). The file was kept as {} and FlowPlan started with an empty state.",
+            path.display(),
+            backup.display()
+        )),
+        Err(rename_error) => set_startup_warning(format!(
+            "FlowPlan could not read {} ({error}) and could not back it up ({rename_error}).",
+            path.display()
+        )),
     }
+}
+
+pub fn load_state() -> AppState {
+    load_state_from(&state_file())
+}
+
+fn load_state_from(path: &std::path::Path) -> AppState {
+    let data = match std::fs::read_to_string(path) {
+        Ok(data) => data,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return AppState::default(),
+        Err(error) => {
+            quarantine_corrupt_file(path, &error.to_string());
+            return AppState::default();
+        }
+    };
+    match serde_json::from_str(&data) {
+        Ok(state) => state,
+        Err(error) => {
+            quarantine_corrupt_file(path, &error.to_string());
+            AppState::default()
+        }
+    }
+}
+
+/// Writes through a temporary file and a rename, so a crash mid-write leaves
+/// either the old file or the new one, never a truncated one.
+pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(data)?;
+        file.sync_all()?;
+    }
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// Checks a plan's dependency graph: every dependency must name another card
+/// of the plan, and the graph must be acyclic. The error is written for an
+/// agent to act on.
+pub fn validate_dependencies(cards: &[Card]) -> Result<(), String> {
+    let ids: std::collections::HashSet<&str> = cards.iter().map(|card| card.id.as_str()).collect();
+    for card in cards {
+        for dependency in &card.dependencies {
+            if dependency == &card.id {
+                return Err(format!("Card '{}' cannot depend on itself.", card.title));
+            }
+            if !ids.contains(dependency.as_str()) {
+                let mut known: Vec<&str> = ids.iter().copied().collect();
+                known.sort_unstable();
+                return Err(format!(
+                    "Card '{}' depends on '{}', which is not a card in this plan. Use an existing card id ({}) or $N for the N-th card in this call.",
+                    card.title,
+                    dependency,
+                    known.join(", ")
+                ));
+            }
+        }
+    }
+
+    // Iterative DFS with three colours; a grey node reached again is a cycle.
+    let index: HashMap<&str, usize> = cards
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.id.as_str(), i))
+        .collect();
+    let mut colour = vec![0u8; cards.len()];
+    for start in 0..cards.len() {
+        if colour[start] != 0 {
+            continue;
+        }
+        let mut stack = vec![(start, 0usize)];
+        colour[start] = 1;
+        while let Some((node, next_dep)) = stack.pop() {
+            if let Some(dependency) = cards[node].dependencies.get(next_dep) {
+                stack.push((node, next_dep + 1));
+                let child = index[dependency.as_str()];
+                match colour[child] {
+                    0 => {
+                        colour[child] = 1;
+                        stack.push((child, 0));
+                    }
+                    1 => {
+                        return Err(format!(
+                            "Dependencies form a cycle through '{}' and '{}'. A card may only depend on cards that come before it.",
+                            cards[node].title, cards[child].title
+                        ));
+                    }
+                    _ => {}
+                }
+            } else {
+                colour[node] = 2;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Drops feedback whose card no longer exists in any plan, so agents are not
+/// handed pending feedback for deleted cards.
+pub fn prune_orphan_feedback(state: &mut AppState) {
+    let card_ids: std::collections::HashSet<&str> = state
+        .plans
+        .iter()
+        .flat_map(|plan| plan.steps.iter().map(|card| card.id.as_str()))
+        .collect();
+    let kept: Vec<Feedback> = state
+        .feedbacks
+        .iter()
+        .filter(|feedback| card_ids.contains(feedback.card_id.as_str()))
+        .cloned()
+        .collect();
+    state.feedbacks = kept;
 }
 
 pub fn save_state(state: &AppState) {
-    let dir = state_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let path = state_file();
-    if let Ok(data) = serde_json::to_string_pretty(state) {
-        let _ = std::fs::write(path, data);
+    save_state_to(state, &state_file());
+}
+
+fn save_state_to(state: &AppState, path: &std::path::Path) {
+    match serde_json::to_vec_pretty(state) {
+        Ok(data) => {
+            if let Err(error) = write_atomic(path, &data) {
+                eprintln!("[flowplan] Failed to save state: {error}");
+            }
+        }
+        Err(error) => eprintln!("[flowplan] Failed to serialize state: {error}"),
     }
 }
 
@@ -332,13 +483,13 @@ fn history_dir() -> PathBuf {
     state_dir().join("history")
 }
 
-fn history_file(plan_id: &str) -> PathBuf {
-    history_dir().join(format!("{}.json", plan_id))
+fn history_file(plan_id: &str) -> Option<PathBuf> {
+    valid_id(plan_id).then(|| history_dir().join(format!("{plan_id}.json")))
 }
 
 pub fn load_history(plan_id: &str) -> PlanHistory {
-    std::fs::read_to_string(history_file(plan_id))
-        .ok()
+    history_file(plan_id)
+        .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|data| serde_json::from_str(&data).ok())
         .unwrap_or_else(|| PlanHistory {
             plan_id: plan_id.to_string(),
@@ -347,17 +498,24 @@ pub fn load_history(plan_id: &str) -> PlanHistory {
 }
 
 pub fn save_history(history: &PlanHistory) {
-    let dir = history_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let path = history_file(&history.plan_id);
-    if let Ok(data) = serde_json::to_string_pretty(history) {
-        let _ = std::fs::write(path, data);
+    let Some(path) = history_file(&history.plan_id) else {
+        eprintln!("[flowplan] Refusing to save history for invalid plan id");
+        return;
+    };
+    match serde_json::to_vec(history) {
+        Ok(data) => {
+            if let Err(error) = write_atomic(&path, &data) {
+                eprintln!("[flowplan] Failed to save history: {error}");
+            }
+        }
+        Err(error) => eprintln!("[flowplan] Failed to serialize history: {error}"),
     }
 }
 
 pub fn delete_history(plan_id: &str) {
-    let path = history_file(plan_id);
-    let _ = std::fs::remove_file(path);
+    if let Some(path) = history_file(plan_id) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 const MAX_HISTORY_ENTRIES: usize = 200;
@@ -688,4 +846,152 @@ pub fn gen_id(prefix: &str) -> String {
     let ts = now_millis();
     let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("{}-{}-{:04x}", prefix, ts, seq & 0xFFFF)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("flowplan-test-{name}-{}", gen_id("t")));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn card(id: &str, dependencies: &[&str]) -> Card {
+        Card {
+            id: id.to_string(),
+            title: id.to_string(),
+            description: String::new(),
+            card_type: CardType::Edit,
+            repo: String::new(),
+            files: Vec::new(),
+            dependencies: dependencies.iter().map(|d| d.to_string()).collect(),
+            file_changes: HashMap::new(),
+            order: 0,
+        }
+    }
+
+    #[test]
+    fn valid_id_rejects_path_tricks() {
+        assert!(valid_id("plan-1765000000000-00af"));
+        assert!(valid_id("card_1"));
+        for bad in [
+            "",
+            "../state",
+            "a/b",
+            "a\\b",
+            "..",
+            "x.json",
+            "a b",
+            &"x".repeat(65),
+        ] {
+            assert!(!valid_id(bad), "{bad:?} should be rejected");
+        }
+    }
+
+    #[test]
+    fn history_file_refuses_invalid_ids() {
+        assert!(history_file("../state").is_none());
+        assert!(history_file("plan-1").is_some());
+    }
+
+    #[test]
+    fn write_atomic_replaces_content_and_leaves_no_temp_file() {
+        let dir = temp_dir("atomic");
+        let path = dir.join("state.json");
+        write_atomic(&path, b"one").unwrap();
+        write_atomic(&path, b"two").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two");
+        let entries: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
+        assert_eq!(entries.len(), 1, "temp file left behind");
+    }
+
+    #[test]
+    fn corrupt_state_is_kept_aside_not_overwritten() {
+        let dir = temp_dir("corrupt");
+        let path = dir.join("state.json");
+        std::fs::write(&path, "{ not json").unwrap();
+
+        let state = load_state_from(&path);
+        assert!(state.plans.is_empty());
+        assert!(!path.exists(), "corrupt file should have been moved");
+        let backups: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains("corrupt"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(backups[0].path()).unwrap(),
+            "{ not json"
+        );
+        assert!(take_startup_warning().is_some());
+    }
+
+    #[test]
+    fn old_state_without_new_fields_still_loads() {
+        let dir = temp_dir("compat");
+        let path = dir.join("state.json");
+        std::fs::write(
+            &path,
+            r#"{"plans":[{"id":"plan-1","title":"T","steps":[{"id":"c1","type":"edit"}]}],"feedbacks":[]}"#,
+        )
+        .unwrap();
+        let state = load_state_from(&path);
+        assert_eq!(state.plans.len(), 1);
+        assert_eq!(state.plans[0].steps[0].id, "c1");
+    }
+
+    #[test]
+    fn dependencies_must_exist_and_not_cycle() {
+        assert!(validate_dependencies(&[
+            card("a", &[]),
+            card("b", &["a"]),
+            card("c", &["a", "b"])
+        ])
+        .is_ok());
+
+        let missing = validate_dependencies(&[card("a", &["nope"])]).unwrap_err();
+        assert!(missing.contains("not a card in this plan"));
+
+        let selfref = validate_dependencies(&[card("a", &["a"])]).unwrap_err();
+        assert!(selfref.contains("itself"));
+
+        let cycle =
+            validate_dependencies(&[card("a", &["c"]), card("b", &["a"]), card("c", &["b"])])
+                .unwrap_err();
+        assert!(cycle.contains("cycle"));
+    }
+
+    #[test]
+    fn orphan_feedback_is_pruned() {
+        let mut state = AppState::default();
+        state.plans.push(Plan {
+            id: "p".into(),
+            title: String::new(),
+            icon: String::new(),
+            description: String::new(),
+            steps: vec![card("keep", &[])],
+            created_at: 0,
+            pinned: false,
+        });
+        for (id, card_id) in [("f1", "keep"), ("f2", "gone")] {
+            state.feedbacks.push(Feedback {
+                id: id.into(),
+                card_id: card_id.into(),
+                feedback_type: FeedbackType::Question,
+                text: String::new(),
+                answer: None,
+                timestamp: 0,
+                read: false,
+                owner_user_id: String::new(),
+                owner_username: String::new(),
+                owner_avatar_seed: String::new(),
+            });
+        }
+        prune_orphan_feedback(&mut state);
+        assert_eq!(state.feedbacks.len(), 1);
+        assert_eq!(state.feedbacks[0].id, "f1");
+    }
 }

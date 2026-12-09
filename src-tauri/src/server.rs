@@ -1,6 +1,8 @@
 use axum::{
-    extract::{Path, Query, State as AxumState},
-    http::{HeaderMap, Method, StatusCode},
+    extract::{Path, Query, Request, State as AxumState},
+    http::{header, HeaderMap, Method, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::{delete, get, post},
     Json, Router,
 };
@@ -15,8 +17,8 @@ use tower_http::cors::CorsLayer;
 use crate::{
     commands::{AddCardInput, HistoryQuery, UpdateCardInput},
     state::{
-        self, Card, CardType, Feedback, FeedbackType, HistoryActor, HistoryChange, HistoryChangeKind,
-        HistorySource, Plan, Position, SharedState,
+        self, Card, CardType, Feedback, FeedbackType, HistoryActor, HistoryChange,
+        HistoryChangeKind, HistorySource, Plan, Position, SharedState,
     },
     tools::PlannerHandler,
 };
@@ -100,7 +102,67 @@ fn parse_card_type(value: &str) -> CardType {
     }
 }
 
-pub async fn run_server(shared: SharedState, ct: CancellationToken) -> anyhow::Result<()> {
+const SERVER_PORT: u16 = 3100;
+
+/// Browser origins that may call this server: the app's own webview and the
+/// local dev servers. Agents (CLI MCP clients) send no Origin at all.
+const ALLOWED_ORIGINS: &[&str] = &[
+    "http://localhost:1420",
+    "http://localhost:5173",
+    "http://localhost:3100",
+    "http://127.0.0.1:1420",
+    "http://127.0.0.1:5173",
+    "http://127.0.0.1:3100",
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+];
+
+fn is_allowed_host(host: &str) -> bool {
+    let port = SERVER_PORT.to_string();
+    let Some((name, host_port)) = host.rsplit_once(':') else {
+        return false;
+    };
+    host_port == port && matches!(name, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+/// Binding to 127.0.0.1 is not enough on its own: a web page can point its own
+/// domain at 127.0.0.1 (DNS rebinding) or send simple cross-site POSTs. So every
+/// request must name this server in `Host`, and a browser request must come from
+/// one of our own origins.
+async fn guard_local_requests(request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    let host_ok = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(is_allowed_host);
+    if !host_ok {
+        return json_error(StatusCode::FORBIDDEN, "Host not allowed").into_response();
+    }
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        let origin_ok = origin
+            .to_str()
+            .is_ok_and(|origin| ALLOWED_ORIGINS.contains(&origin));
+        if !origin_ok {
+            return json_error(StatusCode::FORBIDDEN, "Origin not allowed").into_response();
+        }
+    }
+    next.run(request).await
+}
+
+/// Binds the server port synchronously, so a busy port is known before the UI
+/// asks for startup warnings.
+pub fn bind_listener() -> std::io::Result<std::net::TcpListener> {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", SERVER_PORT))?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+pub async fn run_server(
+    shared: SharedState,
+    listener: std::net::TcpListener,
+    ct: CancellationToken,
+) -> anyhow::Result<()> {
     let session_manager = Arc::new(LocalSessionManager::default());
     let mcp_state = shared.clone();
     let mcp_service = StreamableHttpService::new(
@@ -110,16 +172,12 @@ pub async fn run_server(shared: SharedState, ct: CancellationToken) -> anyhow::R
     );
 
     let cors = CorsLayer::new()
-        .allow_origin([
-            "http://localhost:1420".parse().unwrap(),
-            "http://localhost:5173".parse().unwrap(),
-            "http://localhost:3100".parse().unwrap(),
-            "http://127.0.0.1:1420".parse().unwrap(),
-            "http://127.0.0.1:5173".parse().unwrap(),
-            "http://127.0.0.1:3100".parse().unwrap(),
-            "tauri://localhost".parse().unwrap(),
-            "https://tauri.localhost".parse().unwrap(),
-        ])
+        .allow_origin(
+            ALLOWED_ORIGINS
+                .iter()
+                .map(|origin| origin.parse().expect("valid origin"))
+                .collect::<Vec<http::HeaderValue>>(),
+        )
         .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
         .allow_headers(tower_http::cors::Any);
 
@@ -140,12 +198,16 @@ pub async fn run_server(shared: SharedState, ct: CancellationToken) -> anyhow::R
         )
         .route("/api/plans/{plan_id}", delete(delete_plan))
         .route("/api/plans/{plan_id}/pin", post(toggle_pin))
-        .route("/api/plans/{plan_id}/history", get(get_history).delete(clear_history))
+        .route(
+            "/api/plans/{plan_id}/history",
+            get(get_history).delete(clear_history),
+        )
         .with_state(shared)
         .nest_service("/mcp", mcp_service)
-        .layer(cors);
+        .layer(cors)
+        .layer(middleware::from_fn(guard_local_requests));
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:3100").await?;
+    let listener = tokio::net::TcpListener::from_std(listener)?;
     println!("[flowplan] MCP server on http://127.0.0.1:3100/mcp");
     println!("[flowplan] UI API on http://127.0.0.1:3100/api/state");
 
@@ -194,7 +256,11 @@ async fn answer_feedback(
     Json(input): Json<AnswerInput>,
 ) -> ApiResult {
     let mut state = st.write().await;
-    let Some(feedback) = state.feedbacks.iter_mut().find(|feedback| feedback.id == id) else {
+    let Some(feedback) = state
+        .feedbacks
+        .iter_mut()
+        .find(|feedback| feedback.id == id)
+    else {
         return Err(json_error(StatusCode::NOT_FOUND, "Feedback not found"));
     };
     feedback.answer = Some(input.answer);
@@ -281,7 +347,12 @@ async fn import_plan(
         card.dependencies = card
             .dependencies
             .iter()
-            .map(|dependency| imported_ids.get(dependency).cloned().unwrap_or_else(|| dependency.clone()))
+            .map(|dependency| {
+                imported_ids
+                    .get(dependency)
+                    .cloned()
+                    .unwrap_or_else(|| dependency.clone())
+            })
             .collect();
     }
     let id = plan.id.clone();
@@ -309,6 +380,9 @@ async fn save_positions(
     Json(positions): Json<HashMap<String, Position>>,
 ) -> ApiResult {
     let mut state = st.write().await;
+    if !state.plans.iter().any(|plan| plan.id == plan_id) {
+        return Err(json_error(StatusCode::NOT_FOUND, "Plan not found"));
+    }
     state.positions.insert(plan_id, positions);
     state::save_state(&state);
     Ok(Json(serde_json::json!({ "ok": true })))
@@ -438,7 +512,8 @@ async fn delete_card_rest(
             false
         } else {
             for card in &mut plan.steps {
-                card.dependencies.retain(|dependency| dependency != &card_id);
+                card.dependencies
+                    .retain(|dependency| dependency != &card_id);
             }
             true
         }
@@ -451,7 +526,9 @@ async fn delete_card_rest(
     if let Some(plan_positions) = state.positions.get_mut(&plan_id) {
         plan_positions.remove(&card_id);
     }
-    state.feedbacks.retain(|feedback| feedback.card_id != card_id);
+    state
+        .feedbacks
+        .retain(|feedback| feedback.card_id != card_id);
     let after_plan = state.plans[plan_index].clone();
     let snapshot_positions = state.positions.get(&plan_id).cloned();
     state::save_state(&state);
@@ -481,6 +558,7 @@ async fn delete_plan(
         return Err(json_error(StatusCode::NOT_FOUND, "Plan not found"));
     }
     state.positions.remove(&plan_id);
+    state::prune_orphan_feedback(&mut state);
     state::save_state(&state);
     state::delete_history(&plan_id);
     Ok(Json(serde_json::json!({ "ok": true })))
@@ -527,7 +605,12 @@ async fn fork_plan_rest(
             dependencies: card
                 .dependencies
                 .iter()
-                .map(|dependency| card_id_map.get(dependency).cloned().unwrap_or_else(|| dependency.clone()))
+                .map(|dependency| {
+                    card_id_map
+                        .get(dependency)
+                        .cloned()
+                        .unwrap_or_else(|| dependency.clone())
+                })
                 .collect(),
             file_changes: card.file_changes.clone(),
             order: card.order,
@@ -586,7 +669,9 @@ async fn fork_plan_rest(
         Some("Saved local copy".to_string()),
     );
 
-    Ok(Json(serde_json::json!({ "id": next_plan_id, "title": next_title })))
+    Ok(Json(
+        serde_json::json!({ "id": next_plan_id, "title": next_title }),
+    ))
 }
 
 async fn toggle_pin(
@@ -604,13 +689,15 @@ async fn toggle_pin(
 }
 
 async fn get_history(
+    AxumState(st): AxumState<SharedState>,
     Path(plan_id): Path<String>,
     Query(query): Query<HistoryQuery>,
 ) -> Json<serde_json::Value> {
+    let _guard = st.read().await;
     let history = state::load_history(&plan_id);
     let total = history.entries.len();
     let offset = query.offset.unwrap_or(0).min(total);
-    let limit = query.limit.unwrap_or(20).max(1).min(100);
+    let limit = query.limit.unwrap_or(20).clamp(1, 100);
     let end = total.saturating_sub(offset);
     let start = end.saturating_sub(limit);
     let entries = history.entries[start..end].to_vec();
@@ -625,7 +712,32 @@ async fn get_history(
     }))
 }
 
-async fn clear_history(Path(plan_id): Path<String>) -> Json<serde_json::Value> {
+async fn clear_history(
+    AxumState(st): AxumState<SharedState>,
+    Path(plan_id): Path<String>,
+) -> Json<serde_json::Value> {
+    let _guard = st.write().await;
     state::delete_history(&plan_id);
     Json(serde_json::json!({ "ok": true }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_allowed_host;
+
+    #[test]
+    fn only_this_server_is_an_allowed_host() {
+        for ok in ["127.0.0.1:3100", "localhost:3100", "[::1]:3100"] {
+            assert!(is_allowed_host(ok), "{ok}");
+        }
+        for bad in [
+            "evil.com:3100",
+            "127.0.0.1",
+            "127.0.0.1:80",
+            "localhost.evil.com:3100",
+            "127.0.0.1.nip.io:3100",
+        ] {
+            assert!(!is_allowed_host(bad), "{bad}");
+        }
+    }
 }

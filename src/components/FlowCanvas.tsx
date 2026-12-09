@@ -59,7 +59,6 @@ function ZoomBtn({
 
 /* ---- Bright dots overlay: second Background layer, same viewport math as base ---- */
 const BG_GAP = 18;
-const BG_SIZE = 0.8;
 const BG_BRIGHT_SIZE = 1.05;
 
 function BrightDotsOverlay({ containerRef }: { containerRef: React.RefObject<HTMLDivElement> }) {

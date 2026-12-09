@@ -104,7 +104,12 @@ fn fork_plan_snapshot(
             dependencies: card
                 .dependencies
                 .iter()
-                .map(|dependency| card_id_map.get(dependency).cloned().unwrap_or_else(|| dependency.clone()))
+                .map(|dependency| {
+                    card_id_map
+                        .get(dependency)
+                        .cloned()
+                        .unwrap_or_else(|| dependency.clone())
+                })
                 .collect(),
             file_changes: card.file_changes.clone(),
             order: card.order,
@@ -137,6 +142,11 @@ fn fork_plan_snapshot(
         },
         next_positions,
     )
+}
+
+#[tauri::command]
+pub fn take_startup_warning() -> Option<String> {
+    state::take_startup_warning()
 }
 
 #[tauri::command]
@@ -254,7 +264,12 @@ pub async fn import_plan(
         card.dependencies = card
             .dependencies
             .iter()
-            .map(|dep| imported_ids.get(dep).cloned().unwrap_or_else(|| dep.clone()))
+            .map(|dep| {
+                imported_ids
+                    .get(dep)
+                    .cloned()
+                    .unwrap_or_else(|| dep.clone())
+            })
             .collect();
     }
     let id = plan.id.clone();
@@ -283,6 +298,9 @@ pub async fn save_positions(
     positions: HashMap<String, Position>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
+    if !s.plans.iter().any(|plan| plan.id == plan_id) {
+        return Err("Plan not found".to_string());
+    }
     s.positions.insert(plan_id, positions);
     state::save_state(&s);
     Ok(serde_json::json!({ "ok": true }))
@@ -300,6 +318,7 @@ pub async fn delete_plan(
         return Err("Plan not found".to_string());
     }
     s.positions.remove(&plan_id);
+    state::prune_orphan_feedback(&mut s);
     state::save_state(&s);
     state::delete_history(&plan_id);
     Ok(serde_json::json!({ "ok": true }))
@@ -318,7 +337,8 @@ pub async fn fork_plan(
         return Err("Plan not found".to_string());
     };
     let source_positions = s.positions.get(&plan_id).cloned();
-    let (forked_plan, forked_positions) = fork_plan_snapshot(&source_plan, source_positions.as_ref(), title);
+    let (forked_plan, forked_positions) =
+        fork_plan_snapshot(&source_plan, source_positions.as_ref(), title);
     let forked_plan_id = forked_plan.id.clone();
     let forked_plan_title = forked_plan.title.clone();
     s.plans.insert(0, forked_plan.clone());
@@ -367,14 +387,17 @@ pub async fn toggle_pin(
 
 #[tauri::command]
 pub async fn fetch_history(
+    st: TauriState<'_, SharedState>,
     plan_id: String,
     query: Option<HistoryQuery>,
 ) -> Result<serde_json::Value, String> {
+    // History files are written under the state lock; read under it too.
+    let _guard = st.read().await;
     let query = query.unwrap_or_default();
     let history = state::load_history(&plan_id);
     let total = history.entries.len();
     let offset = query.offset.unwrap_or(0).min(total);
-    let limit = query.limit.unwrap_or(20).max(1).min(100);
+    let limit = query.limit.unwrap_or(20).clamp(1, 100);
     let end = total.saturating_sub(offset);
     let start = end.saturating_sub(limit);
     let entries = history.entries[start..end].to_vec();
@@ -390,7 +413,11 @@ pub async fn fetch_history(
 }
 
 #[tauri::command]
-pub async fn clear_history(plan_id: String) -> Result<serde_json::Value, String> {
+pub async fn clear_history(
+    st: TauriState<'_, SharedState>,
+    plan_id: String,
+) -> Result<serde_json::Value, String> {
+    let _guard = st.write().await;
     state::delete_history(&plan_id);
     Ok(serde_json::json!({ "ok": true }))
 }
@@ -579,6 +606,7 @@ pub async fn delete_card(
 #[tauri::command]
 pub async fn apply_peer_snapshot(
     st: TauriState<'_, SharedState>,
+    expected_plan_id: String,
     plan: Plan,
     positions: HashMap<String, Position>,
     feedbacks: Vec<Feedback>,
@@ -586,8 +614,34 @@ pub async fn apply_peer_snapshot(
     actor_avatar_seed: Option<String>,
     record_history: Option<bool>,
 ) -> Result<serde_json::Value, String> {
+    // A peer controls the whole snapshot, so it must only ever touch the plan of
+    // the room it belongs to, and every id must be safe to use as a key or file name.
+    if plan.id != expected_plan_id {
+        return Err("Peer snapshot is for a different plan than the room".to_string());
+    }
+    if !state::valid_id(&plan.id) || plan.steps.iter().any(|card| !state::valid_id(&card.id)) {
+        return Err("Peer snapshot contains invalid ids".to_string());
+    }
+    let card_ids: std::collections::HashSet<&str> =
+        plan.steps.iter().map(|card| card.id.as_str()).collect();
+    let feedbacks: Vec<Feedback> = feedbacks
+        .into_iter()
+        .filter(|feedback| {
+            state::valid_id(&feedback.id) && card_ids.contains(feedback.card_id.as_str())
+        })
+        .collect();
+    let positions: HashMap<String, Position> = positions
+        .into_iter()
+        .filter(|(card_id, position)| {
+            card_ids.contains(card_id.as_str()) && position.x.is_finite() && position.y.is_finite()
+        })
+        .collect();
     let mut s = st.write().await;
-    let before_plan = s.plans.iter().find(|candidate| candidate.id == plan.id).cloned();
+    let before_plan = s
+        .plans
+        .iter()
+        .find(|candidate| candidate.id == plan.id)
+        .cloned();
     match s.plans.iter_mut().find(|candidate| candidate.id == plan.id) {
         Some(existing) => *existing = plan.clone(),
         None => s.plans.insert(0, plan.clone()),
@@ -603,12 +657,13 @@ pub async fn apply_peer_snapshot(
                 .flat_map(|previous| previous.steps.iter().map(|card| card.id.clone())),
         )
         .collect();
-    s.feedbacks.retain(|feedback| !plan_card_ids.contains(&feedback.card_id));
+    s.feedbacks
+        .retain(|feedback| !plan_card_ids.contains(&feedback.card_id));
     s.feedbacks.extend(feedbacks);
     s.positions.insert(plan.id.clone(), positions);
     if record_history.unwrap_or(true) {
         let changes = state::build_history_changes(before_plan.as_ref(), &plan);
-        state::save_state_no_history(&s);
+        state::save_state(&s);
         state::append_history_entry(
             &plan,
             s.positions.get(&plan.id),
@@ -621,7 +676,7 @@ pub async fn apply_peer_snapshot(
             None,
         );
     } else {
-        state::save_state_no_history(&s);
+        state::save_state(&s);
     }
     Ok(serde_json::json!({ "ok": true }))
 }

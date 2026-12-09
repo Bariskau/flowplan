@@ -7,7 +7,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 
 use crate::state::{
-    self, Card, CardType, FileChange, Feedback, HistoryActor, HistoryChange, HistoryChangeKind,
+    self, Card, CardType, Feedback, FileChange, HistoryActor, HistoryChange, HistoryChangeKind,
     HistorySource, Plan, Position, SharedState,
 };
 
@@ -252,7 +252,11 @@ impl PlannerHandler {
         Parameters(params): Parameters<AddCardsParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let mut state = self.state.write().await;
-        let Some(plan) = state.plans.iter_mut().find(|plan| plan.id == params.plan_id) else {
+        let Some(plan) = state
+            .plans
+            .iter_mut()
+            .find(|plan| plan.id == params.plan_id)
+        else {
             return Ok(CallToolResult::error(vec![Content::text(format!(
                 "Plan '{}' not found",
                 params.plan_id
@@ -266,9 +270,13 @@ impl PlannerHandler {
         }
 
         let before_plan = plan.clone();
-        let generated_ids: Vec<String> = (0..params.cards.len()).map(|_| state::gen_id("card")).collect();
-        let mut card_ids = Vec::new();
+        let generated_ids: Vec<String> = (0..params.cards.len())
+            .map(|_| state::gen_id("card"))
+            .collect();
 
+        // Build every card first and touch the plan only once all of them are
+        // valid, so a rejected call leaves no half-added cards behind.
+        let mut new_cards = Vec::with_capacity(params.cards.len());
         for (index, entry) in params.cards.into_iter().enumerate() {
             let has_existing_cards = !plan.steps.is_empty() || index > 0;
             let resolved_dependencies: Vec<String> = entry
@@ -288,13 +296,12 @@ impl PlannerHandler {
 
             if has_existing_cards && resolved_dependencies.is_empty() {
                 return Ok(CallToolResult::error(vec![Content::text(format!(
-                    "DEPENDENCY_REQUIRED: Card '{}' needs at least one dependency.",
+                    "DEPENDENCY_REQUIRED: Card '{}' needs at least one dependency. Nothing was added.",
                     entry.title
                 ))]));
             }
 
-            let next_order = plan.steps.len() as u32;
-            let card = Card {
+            new_cards.push(Card {
                 id: generated_ids[index].clone(),
                 title: entry.title,
                 description: entry.description,
@@ -302,17 +309,33 @@ impl PlannerHandler {
                 repo: entry.repo,
                 files: entry.files,
                 dependencies: resolved_dependencies,
-                file_changes: entry.file_changes.map(build_file_changes).unwrap_or_default(),
-                order: next_order,
-            };
-            card_ids.push(card.id.clone());
-            plan.steps.push(card);
+                file_changes: entry
+                    .file_changes
+                    .map(build_file_changes)
+                    .unwrap_or_default(),
+                order: (plan.steps.len() + index) as u32,
+            });
         }
+
+        let mut candidate_steps = plan.steps.clone();
+        candidate_steps.extend(new_cards);
+        if let Err(message) = state::validate_dependencies(&candidate_steps) {
+            return Ok(CallToolResult::error(vec![Content::text(format!(
+                "INVALID_DEPENDENCIES: {message} Nothing was added."
+            ))]));
+        }
+        plan.steps = candidate_steps;
+        let card_ids = generated_ids;
 
         let after_plan = plan.clone();
         let snapshot_positions = state.positions.get(&params.plan_id).cloned();
         state::save_state(&state);
-        append_agent_history(&after_plan, snapshot_positions.as_ref(), Some(&before_plan), None);
+        append_agent_history(
+            &after_plan,
+            snapshot_positions.as_ref(),
+            Some(&before_plan),
+            None,
+        );
 
         Ok(CallToolResult::success(vec![Content::text(
             serde_json::json!({ "cardIds": card_ids }).to_string(),
@@ -325,7 +348,11 @@ impl PlannerHandler {
         Parameters(params): Parameters<RemoveCardParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let mut state = self.state.write().await;
-        let Some(plan_index) = state.plans.iter().position(|plan| plan.id == params.plan_id) else {
+        let Some(plan_index) = state
+            .plans
+            .iter()
+            .position(|plan| plan.id == params.plan_id)
+        else {
             return Ok(CallToolResult::error(vec![Content::text(format!(
                 "Plan '{}' not found",
                 params.plan_id
@@ -348,7 +375,8 @@ impl PlannerHandler {
                 false
             } else {
                 for card in &mut plan.steps {
-                    card.dependencies.retain(|dependency| dependency != &params.card_id);
+                    card.dependencies
+                        .retain(|dependency| dependency != &params.card_id);
                 }
                 true
             }
@@ -364,7 +392,9 @@ impl PlannerHandler {
         if let Some(plan_positions) = state.positions.get_mut(&params.plan_id) {
             plan_positions.remove(&params.card_id);
         }
-        state.feedbacks.retain(|feedback| feedback.card_id != params.card_id);
+        state
+            .feedbacks
+            .retain(|feedback| feedback.card_id != params.card_id);
         let after_plan = state.plans[plan_index].clone();
         let snapshot_positions = state.positions.get(&params.plan_id).cloned();
         state::save_state(&state);
@@ -469,7 +499,11 @@ impl PlannerHandler {
         Parameters(params): Parameters<ClearPlanParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let mut state = self.state.write().await;
-        let Some(plan_index) = state.plans.iter().position(|plan| plan.id == params.plan_id) else {
+        let Some(plan_index) = state
+            .plans
+            .iter()
+            .position(|plan| plan.id == params.plan_id)
+        else {
             return Ok(CallToolResult::error(vec![Content::text(format!(
                 "Plan '{}' not found",
                 params.plan_id
@@ -480,6 +514,7 @@ impl PlannerHandler {
         if let Some(plan_positions) = state.positions.get_mut(&params.plan_id) {
             plan_positions.clear();
         }
+        state::prune_orphan_feedback(&mut state);
         let after_plan = state.plans[plan_index].clone();
         let snapshot_positions = state.positions.get(&params.plan_id).cloned();
         state::save_state(&state);
@@ -533,7 +568,11 @@ impl PlannerHandler {
         Parameters(params): Parameters<AnswerFeedbackParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let mut state = self.state.write().await;
-        let Some(feedback) = state.feedbacks.iter_mut().find(|feedback| feedback.id == params.feedback_id) else {
+        let Some(feedback) = state
+            .feedbacks
+            .iter_mut()
+            .find(|feedback| feedback.id == params.feedback_id)
+        else {
             return Ok(CallToolResult::error(vec![Content::text(format!(
                 "Feedback '{}' not found",
                 params.feedback_id
@@ -553,7 +592,11 @@ impl PlannerHandler {
         Parameters(params): Parameters<UpdateCardParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let mut state = self.state.write().await;
-        let Some(plan) = state.plans.iter_mut().find(|plan| plan.id == params.plan_id) else {
+        let Some(plan) = state
+            .plans
+            .iter_mut()
+            .find(|plan| plan.id == params.plan_id)
+        else {
             return Ok(CallToolResult::error(vec![Content::text(format!(
                 "Plan '{}' not found",
                 params.plan_id
@@ -592,10 +635,22 @@ impl PlannerHandler {
             card.file_changes = build_file_changes(file_changes);
         }
 
+        if let Err(message) = state::validate_dependencies(&plan.steps) {
+            *plan = before_plan;
+            return Ok(CallToolResult::error(vec![Content::text(format!(
+                "INVALID_DEPENDENCIES: {message} The card was not changed."
+            ))]));
+        }
+
         let after_plan = plan.clone();
         let snapshot_positions = state.positions.get(&params.plan_id).cloned();
         state::save_state(&state);
-        append_agent_history(&after_plan, snapshot_positions.as_ref(), Some(&before_plan), None);
+        append_agent_history(
+            &after_plan,
+            snapshot_positions.as_ref(),
+            Some(&before_plan),
+            None,
+        );
 
         Ok(CallToolResult::success(vec![Content::text(
             serde_json::json!({ "ok": true, "cardId": params.card_id }).to_string(),
@@ -608,7 +663,11 @@ impl PlannerHandler {
         Parameters(params): Parameters<ReorderCardsParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let mut state = self.state.write().await;
-        let Some(plan) = state.plans.iter_mut().find(|plan| plan.id == params.plan_id) else {
+        let Some(plan) = state
+            .plans
+            .iter_mut()
+            .find(|plan| plan.id == params.plan_id)
+        else {
             return Ok(CallToolResult::error(vec![Content::text(format!(
                 "Plan '{}' not found",
                 params.plan_id
@@ -643,5 +702,73 @@ impl ServerHandler for PlannerHandler {
     fn get_info(&self) -> ServerInfo {
         ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("flowplan", "1.0.0"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use tokio::sync::RwLock;
+
+    fn entry(title: &str, dependencies: &[&str]) -> CardEntry {
+        CardEntry {
+            title: title.to_string(),
+            description: String::new(),
+            card_type: CardType::Edit,
+            repo: String::new(),
+            files: Vec::new(),
+            dependencies: dependencies.iter().map(|d| d.to_string()).collect(),
+            file_changes: None,
+        }
+    }
+
+    fn text_of(result: &CallToolResult) -> String {
+        serde_json::to_string(&result.content).unwrap()
+    }
+
+    #[tokio::test]
+    async fn add_cards_adds_nothing_when_one_card_is_invalid() {
+        let dir = std::env::temp_dir().join(format!("flowplan-tools-{}", state::gen_id("t")));
+        // SAFETY: tests in this binary only ever set this variable to a temp dir.
+        unsafe { std::env::set_var("FLOWPLAN_STATE_DIR", &dir) };
+
+        let mut app = state::AppState::default();
+        app.plans.push(Plan {
+            id: "plan-1".into(),
+            title: "T".into(),
+            icon: String::new(),
+            description: String::new(),
+            steps: Vec::new(),
+            created_at: 0,
+            pinned: false,
+        });
+        let shared: SharedState = Arc::new(RwLock::new(app));
+        let handler = PlannerHandler::new(shared.clone());
+
+        // The second card points at a card that does not exist.
+        let result = handler
+            .add_cards(Parameters(AddCardsParams {
+                plan_id: "plan-1".into(),
+                cards: vec![entry("first", &[]), entry("second", &["missing-card"])],
+            }))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true), "{}", text_of(&result));
+        assert!(
+            shared.read().await.plans[0].steps.is_empty(),
+            "no card may be added"
+        );
+
+        // A $N reference to a later card in the same call forms no cycle and works.
+        let result = handler
+            .add_cards(Parameters(AddCardsParams {
+                plan_id: "plan-1".into(),
+                cards: vec![entry("first", &[]), entry("second", &["$0"])],
+            }))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{}", text_of(&result));
+        assert_eq!(shared.read().await.plans[0].steps.len(), 2);
     }
 }

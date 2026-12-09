@@ -134,9 +134,6 @@ function cloneValue<T>(value: T): T {
   return structuredClone(value);
 }
 
-function clamp(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value));
-}
 
 function normalizePlan(plan: Plan | null) {
   if (!plan) return null;
@@ -357,6 +354,12 @@ export default function App() {
     };
     window.addEventListener("fp-dialog", handler);
     return () => window.removeEventListener("fp-dialog", handler);
+  }, []);
+
+  useEffect(() => {
+    void api.takeStartupWarning().then((message) => {
+      if (message) setDialog({ title: "FlowPlan started with a problem", message });
+    });
   }, []);
 
   useEffect(() => {
@@ -629,13 +632,23 @@ export default function App() {
   ) => {
     const roomSession = collabSessionsRef.current[roomId];
     if (!roomSession) return;
+    // A room is bound to one plan. A joiner binds on its first snapshot, and that
+    // snapshot may not claim the id of a plan that already exists locally;
+    // otherwise a peer could overwrite any local plan by sending its id.
+    // Rejoining a room may rebind to the local copy left from that same room.
+    const boundPlanId = roomSession.planId || disconnectedForksRef.current[roomId]?.planId || "";
+    if (boundPlanId ? snapshot.plan.id !== boundPlanId : plansRef.current.some((candidate) => candidate.id === snapshot.plan.id)) {
+      console.warn(`[collab] Ignored a snapshot for plan ${snapshot.plan.id} in room ${roomId}`);
+      return;
+    }
+    const isFirstBinding = !roomSession.planId;
     invalidateUndoRedoIfExternalPlanChange(snapshot.plan.id, snapshot.plan, snapshot.positions);
     const previousPlan = plansRef.current.find((candidate) => candidate.id === snapshot.plan.id) ?? roomSession.snapshot?.plan ?? null;
     const signature = buildSharedSnapshotSignature(snapshot);
     collabRevisionsRef.current[roomId] = revision;
     lastPeerSnapshotSignaturesRef.current[roomId] = signature;
     applyingPeerSnapshotRoomsRef.current[roomId] = true;
-    void api.applyPeerSnapshot(snapshot.plan, snapshot.positions, snapshot.feedbacks, actorId, actorAvatarSeed, recordHistory);
+    void api.applyPeerSnapshot(snapshot.plan.id, snapshot.plan, snapshot.positions, snapshot.feedbacks, actorId, actorAvatarSeed, recordHistory);
     applyCollabSnapshotToLocalState(
       {
         transport: "p2p",
@@ -669,7 +682,9 @@ export default function App() {
           }
         : prev,
     );
-    setActivePlanId(snapshot.plan.id);
+    // Only switch the view when the room first binds; later edits must not pull
+    // the user away from whatever plan they are looking at.
+    if (isFirstBinding) setActivePlanId(snapshot.plan.id);
     window.setTimeout(() => {
       delete applyingPeerSnapshotRoomsRef.current[roomId];
     }, 0);

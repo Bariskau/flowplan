@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState } from "react";
 import { X, Plus, ChatCircleDots, Folders, Lightning, PencilSimple, CheckCircle } from "@phosphor-icons/react";
 import { TC } from "../lib/theme";
 import * as api from "../lib/api";
@@ -6,7 +6,7 @@ import type { Card } from "../types";
 import useEscapeClose from "../hooks/useEscapeClose";
 import Button from "./ui/Button";
 import IconButton from "./ui/IconButton";
-import Chip, { type ChipVariant } from "./ui/Chip";
+import Chip from "./ui/Chip";
 import SegmentedControl from "./ui/SegmentedControl";
 import { Md } from "../lib/markdown";
 import { TYPE_CHIP, TYPE_GRADIENT } from "../lib/cardTypes";

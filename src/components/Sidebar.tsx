@@ -19,7 +19,6 @@ import {
   Cards,
   CalendarBlank,
   PlugsConnected,
-  Broadcast,
   GearSix,
   WifiHigh,
   Pulse,

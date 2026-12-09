@@ -13,7 +13,7 @@ function isTauriRuntime() {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-function useLocalInvoke(base = LOCAL_API_BASE) {
+function shouldInvokeLocally(base = LOCAL_API_BASE) {
   return isTauriRuntime() && base === LOCAL_API_BASE;
 }
 
@@ -32,8 +32,14 @@ function mutationHeaders(
   };
 }
 
+/** A problem found while the app started (corrupt state file, busy MCP port). */
+export async function takeStartupWarning(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return (await invoke<string | null>("take_startup_warning")) ?? null;
+}
+
 export async function fetchState(base = LOCAL_API_BASE): Promise<AppState> {
-  if (useLocalInvoke(base)) {
+  if (shouldInvokeLocally(base)) {
     return invoke<AppState>("get_app_state");
   }
   const r = await fetch(`${base}/state`);
@@ -50,7 +56,7 @@ export async function addFeedback(
   ownerAvatarSeed?: string,
   base = LOCAL_API_BASE,
 ): Promise<{ id: string }> {
-  if (useLocalInvoke(base)) {
+  if (shouldInvokeLocally(base)) {
     return invoke<{ id: string }>("add_feedback", {
       cardId,
       feedbackType: type,
@@ -70,7 +76,7 @@ export async function addFeedback(
 }
 
 export async function deleteFeedback(id: string, base = LOCAL_API_BASE): Promise<void> {
-  if (useLocalInvoke(base)) {
+  if (shouldInvokeLocally(base)) {
     await invoke("delete_feedback", { id });
     return;
   }
@@ -84,7 +90,7 @@ export async function savePositions(
   base = LOCAL_API_BASE,
   sessionId?: string | null,
 ): Promise<void> {
-  if (useLocalInvoke(base)) {
+  if (shouldInvokeLocally(base)) {
     await invoke("save_positions", { planId, positions });
     return;
   }
@@ -100,7 +106,7 @@ export async function savePositions(
 }
 
 export async function deletePlan(planId: string, base = LOCAL_API_BASE, sessionId?: string | null): Promise<void> {
-  if (useLocalInvoke(base)) {
+  if (shouldInvokeLocally(base)) {
     await invoke("delete_plan", { planId });
     return;
   }
@@ -118,7 +124,7 @@ export async function forkPlan(
   actorId?: string,
   actorAvatarSeed?: string,
 ): Promise<{ id: string; title: string }> {
-  if (useLocalInvoke(base)) {
+  if (shouldInvokeLocally(base)) {
     return invoke<{ id: string; title: string }>("fork_plan", { planId, title, actorId, actorAvatarSeed });
   }
   const r = await fetch(`${base}/plans/${planId}/fork`, {
@@ -135,7 +141,7 @@ export async function togglePin(
   base = LOCAL_API_BASE,
   sessionId?: string | null,
 ): Promise<{ pinned: boolean }> {
-  if (useLocalInvoke(base)) {
+  if (shouldInvokeLocally(base)) {
     return invoke<{ pinned: boolean }>("toggle_pin", { planId });
   }
   const r = await fetch(`${base}/plans/${planId}/pin`, {
@@ -150,7 +156,7 @@ export async function fetchHistory(
   planId: string,
   options?: { offset?: number; limit?: number; base?: string },
 ): Promise<PlanHistory> {
-  if (useLocalInvoke(options?.base || LOCAL_API_BASE)) {
+  if (shouldInvokeLocally(options?.base || LOCAL_API_BASE)) {
     return invoke<PlanHistory>("fetch_history", {
       planId,
       query: {
@@ -169,7 +175,7 @@ export async function fetchHistory(
 }
 
 export async function clearHistory(planId: string, base = LOCAL_API_BASE, sessionId?: string | null): Promise<void> {
-  if (useLocalInvoke(base)) {
+  if (shouldInvokeLocally(base)) {
     await invoke("clear_history", { planId });
     return;
   }
@@ -186,7 +192,7 @@ export async function importPlan(
   actorId?: string,
   actorAvatarSeed?: string,
 ): Promise<{ id: string; title: string }> {
-  if (useLocalInvoke(base)) {
+  if (shouldInvokeLocally(base)) {
     return invoke<{ id: string; title: string }>("import_plan", { plan, actorId, actorAvatarSeed });
   }
   const r = await fetch(`${base}/plans/import`, {
@@ -206,7 +212,7 @@ export async function createPlan(
   actorId?: string,
   actorAvatarSeed?: string,
 ): Promise<{ id: string }> {
-  if (useLocalInvoke(base)) {
+  if (shouldInvokeLocally(base)) {
     return invoke<{ id: string }>("create_plan", { title, icon, description, actorId, actorAvatarSeed });
   }
   const r = await fetch(`${base}/plans/create`, {
@@ -237,7 +243,7 @@ export async function addCard(
   actorId?: string,
   actorAvatarSeed?: string,
 ): Promise<{ id: string }> {
-  if (useLocalInvoke(base)) {
+  if (shouldInvokeLocally(base)) {
     return invoke<{ id: string }>("add_card", { planId, card, source, actorId, actorAvatarSeed });
   }
   const r = await fetch(`${base}/plans/${planId}/cards`, {
@@ -259,7 +265,7 @@ export async function updateCard(
   actorId?: string,
   actorAvatarSeed?: string,
 ): Promise<void> {
-  if (useLocalInvoke(base)) {
+  if (shouldInvokeLocally(base)) {
     await invoke("update_card", { planId, cardId, updates, source, actorId, actorAvatarSeed });
     return;
   }
@@ -280,7 +286,7 @@ export async function deleteCard(
   actorId?: string,
   actorAvatarSeed?: string,
 ): Promise<void> {
-  if (useLocalInvoke(base)) {
+  if (shouldInvokeLocally(base)) {
     await invoke("delete_card", { planId, cardId, source, actorId, actorAvatarSeed });
     return;
   }
@@ -292,6 +298,7 @@ export async function deleteCard(
 }
 
 export async function applyPeerSnapshot(
+  expectedPlanId: string,
   plan: Plan,
   positions: Record<string, { x: number; y: number }>,
   feedbacks: Feedback[],
@@ -300,6 +307,6 @@ export async function applyPeerSnapshot(
   recordHistory = true,
 ): Promise<void> {
   if (isTauriRuntime()) {
-    await invoke("apply_peer_snapshot", { plan, positions, feedbacks, actorId, actorAvatarSeed, recordHistory });
+    await invoke("apply_peer_snapshot", { expectedPlanId, plan, positions, feedbacks, actorId, actorAvatarSeed, recordHistory });
   }
 }

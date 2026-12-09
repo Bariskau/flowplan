@@ -4,7 +4,6 @@ import type { CollabProfile } from "../types";
 import {
   COLLAB_SERVER_URL_PLACEHOLDER,
   createAvatarOptionSeeds,
-  createRandomProfile,
   DEFAULT_COLLAB_SERVER_URL,
   DEFAULT_ICE_SERVERS,
   loadConnectionDefaults,
@@ -39,12 +38,6 @@ export default function SettingsModal({ profile, onClose, onSave }: SettingsModa
 
   useEscapeClose(onClose);
 
-  const randomize = () => {
-    const generated = createRandomProfile();
-    setUsername(generated.username);
-    setAvatarSeed(generated.avatarSeed);
-    setAvatarOptions(createAvatarOptionSeeds(generated.avatarSeed));
-  };
 
   const shuffleOptions = () => {
     setAvatarOptions(createAvatarOptionSeeds(avatarSeed));

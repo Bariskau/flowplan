@@ -25,7 +25,7 @@ fn show_dialog<R: tauri::Runtime>(app: &tauri::AppHandle<R>, title: &str, messag
     let Ok(msg_json) = serde_json::to_string(message) else {
         return;
     };
-    let _ = window.eval(&format!(
+    let _ = window.eval(format!(
         "window.dispatchEvent(new CustomEvent('fp-dialog',{{detail:{{title:{t},message:{m}}}}}));",
         t = title_json,
         m = msg_json
@@ -98,6 +98,7 @@ fn main() {
             commands::update_card,
             commands::delete_card,
             commands::apply_peer_snapshot,
+            commands::take_startup_warning,
         ])
         .setup(move |app| {
             app.handle()
@@ -196,11 +197,18 @@ fn main() {
                 }
             });
 
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) = server::run_server(server_state, server_ct).await {
-                    eprintln!("[FlowPlan] Server error: {error}");
+            match server::bind_listener() {
+                Ok(listener) => {
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(error) = server::run_server(server_state, listener, server_ct).await {
+                            eprintln!("[FlowPlan] Server error: {error}");
+                        }
+                    });
                 }
-            });
+                Err(error) => state::set_startup_warning(format!(
+                    "FlowPlan could not start its MCP server on 127.0.0.1:3100 ({error}). Another app, or another FlowPlan window, is probably using that port. Agents cannot connect until it is free; quit the other app and restart FlowPlan."
+                )),
+            }
 
             Ok(())
         })

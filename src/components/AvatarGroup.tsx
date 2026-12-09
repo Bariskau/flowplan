@@ -7,8 +7,6 @@ interface AvatarGroupProps {
 }
 
 export default function AvatarGroup({ users }: AvatarGroupProps) {
-  if (users.length === 0) return null;
-
   const MAX_VISIBLE = 5;
   const visibleUsers = users.slice(0, MAX_VISIBLE);
   const hiddenUsers = users.slice(MAX_VISIBLE);
@@ -48,6 +46,9 @@ export default function AvatarGroup({ users }: AvatarGroupProps) {
   }, [hovered]);
 
   const hiddenUsersLabel = useMemo(() => hiddenUsers.map((user) => user.username).join(", "), [hiddenUsers]);
+
+  // Hooks above must run on every render, so the empty case returns only here.
+  if (users.length === 0) return null;
 
   return (
     <div ref={rootRef} className="relative flex items-center overflow-visible">

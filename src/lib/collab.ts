@@ -30,10 +30,13 @@ function randomItem<T>(items: readonly T[]): T {
   return items[Math.floor(Math.random() * items.length)];
 }
 
+// Room ids and join secrets gate access to a room, so they come from the
+// CSPRNG. The alphabet has 32 symbols, so `byte & 31` is unbiased.
 function shortId(length = 6) {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
   let result = "";
-  for (let i = 0; i < length; i += 1) result += alphabet[Math.floor(Math.random() * alphabet.length)];
+  for (const byte of bytes) result += alphabet[byte & 31];
   return result;
 }
 
@@ -288,10 +291,7 @@ export function loadConnectionDefaults(): CollabConnectionDefaults {
         typeof parsed.lastJoinRoomId === "string"
           ? parsed.lastJoinRoomId.trim().slice(0, 120)
           : "",
-      lastJoinSecret:
-        typeof parsed.lastJoinSecret === "string"
-          ? parsed.lastJoinSecret.trim().slice(0, 120)
-          : "",
+      lastJoinSecret: "",
     };
   } catch {
     return {
@@ -314,7 +314,8 @@ export function saveConnectionDefaults(defaults: CollabConnectionDefaults) {
         serverUrl: normalizeCollabServerUrl(defaults.serverUrl ?? current.serverUrl),
         iceServers: normalizeIceServersInput(defaults.iceServers ?? current.iceServers),
         lastJoinRoomId: (defaults.lastJoinRoomId ?? current.lastJoinRoomId ?? "").trim().slice(0, 120),
-        lastJoinSecret: (defaults.lastJoinSecret ?? current.lastJoinSecret ?? "").trim().slice(0, 120),
+        // The join secret is a credential; it is not kept on disk.
+        lastJoinSecret: "",
       }),
     );
   } catch {}

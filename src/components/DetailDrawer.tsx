@@ -1,10 +1,7 @@
-import React, { useState, useCallback, useMemo, useRef } from "react";
+import React, { useState, useCallback, useRef } from "react";
 import {
   Folders,
   File,
-  CaretUp,
-  CaretDown,
-  ArrowRight,
   X,
   PencilSimple,
   Trash,
@@ -211,13 +208,11 @@ function DetailDrawer({
   feedbacks,
   planTitle,
   planId,
-  allCards,
   readOnly,
   onClose,
   onAddFeedback,
   onDeleteFeedback,
   onFileClick,
-  onSelectCard,
   onEditCard,
 }: DetailDrawerProps) {
   const [editing, setEditing] = useState(false);
@@ -233,13 +228,6 @@ function DetailDrawer({
   const [fbText, setFbText] = useState("");
 
   const tc = TC[card.type] || { l: card.type, c: "#10b981", bg: "rgba(16,185,129,0.10)" };
-  const editTc = TC[editType] || { l: editType, c: "#10b981", bg: "rgba(16,185,129,0.10)" };
-
-  /* Deps mapped to card titles */
-  const depCards = useMemo(() => {
-    const byId = new Map(allCards.map((c) => [c.id, c]));
-    return (editing ? editDeps : card.dependencies).map((id) => byId.get(id)).filter(Boolean) as Card[];
-  }, [card.dependencies, editDeps, allCards, editing]);
 
   /* Start editing */
   const startEdit = useCallback(() => {
@@ -272,23 +260,6 @@ function DetailDrawer({
 
   /* Cancel editing */
   const cancelEdit = useCallback(() => setEditing(false), []);
-
-  /* Move dependency */
-  const moveDep = useCallback(
-    (idx: number, dir: -1 | 1) => {
-      const next = [...editDeps];
-      const target = idx + dir;
-      if (target < 0 || target >= next.length) return;
-      [next[idx], next[target]] = [next[target], next[idx]];
-      setEditDeps(next);
-    },
-    [editDeps],
-  );
-
-  /* Remove dependency */
-  const removeDep = useCallback((idx: number) => {
-    setEditDeps((prev) => prev.filter((_, i) => i !== idx));
-  }, []);
 
   /* Add feedback */
   const handleAddFeedback = useCallback(() => {
