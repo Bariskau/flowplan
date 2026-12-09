@@ -160,6 +160,8 @@ interface FlowCanvasProps {
   readOnlyLabel?: string;
   /** Project id → display name, for cards that name their own project. */
   projectNames?: Record<string, string>;
+  /** Present only where cards can run (the desktop app, plans you own). */
+  onRunCard?: (cardId: string) => void;
 }
 
 function areStringArraysEqual(prev: string[] = [], next: string[] = []) {
@@ -230,6 +232,7 @@ function areFlowCanvasPropsEqual(prev: FlowCanvasProps, next: FlowCanvasProps) {
   if (prev.onFrameChange !== next.onFrameChange) return false;
   if (prev.onViewportChange !== next.onViewportChange) return false;
   if (prev.readOnly !== next.readOnly || prev.readOnlyLabel !== next.readOnlyLabel) return false;
+  if (prev.onRunCard !== next.onRunCard) return false;
   if (!next.cards.every((card) => projectNameOf(prev, card) === projectNameOf(next, card))) return false;
   return true;
 }
@@ -249,7 +252,9 @@ function isNodeDataEqual(prev: CardNodeData, next: CardNodeData) {
     prev.onEdit === next.onEdit &&
     prev.onDelete === next.onDelete &&
     prev.highlight === next.highlight &&
-    prev.projectName === next.projectName
+    prev.projectName === next.projectName &&
+    prev.ready === next.ready &&
+    prev.onRun === next.onRun
   );
 }
 
@@ -353,6 +358,7 @@ function FlowCanvasInner({
   readOnly = false,
   readOnlyLabel,
   projectNames,
+  onRunCard,
 }: FlowCanvasProps) {
   const { fitView, zoomIn, zoomOut, getNodes, getViewport } = useReactFlow();
   const hasFitView = useRef(false);
@@ -368,6 +374,9 @@ function FlowCanvasInner({
   const autoLayout = useMemo(() => computeLayout(cards), [cards]);
 
   const initialNodes = useMemo<FlowNode[]>(() => {
+    const finished = new Set(
+      cards.filter((card) => card.run?.status === "done" || card.run?.status === "skipped").map((card) => card.id),
+    );
     return cards.map((card) => {
       const pos = savedPositions[card.id] || autoLayout[card.id] || { x: 0, y: 0 };
       return {
@@ -385,10 +394,13 @@ function FlowCanvasInner({
           onDelete: readOnly ? undefined : onDeleteCard,
           highlight: highlightMap[card.id] || null,
           projectName: projectNameOf({ projectNames }, card),
+          ready: card.dependencies.length > 0 && card.dependencies.every((id) => finished.has(id)),
+          onRun: readOnly ? undefined : onRunCard,
         },
       };
     });
   }, [
+    onRunCard,
     projectNames,
     cards,
     savedPositions,

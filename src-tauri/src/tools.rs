@@ -2,13 +2,16 @@ use rmcp::handler::server::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, Content, Implementation, ServerCapabilities, ServerInfo};
 use rmcp::schemars::JsonSchema;
+use rmcp::service::RequestContext;
+use rmcp::RoleServer;
 use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
 use serde::Deserialize;
 use std::collections::HashMap;
 
+use crate::runs::{self, Caller};
 use crate::state::{
-    self, Card, CardType, Feedback, FileChange, HistoryActor, HistoryChange, HistoryChangeKind,
-    HistorySource, Plan, Position, Project, SharedState,
+    self, Card, CardRun, CardType, Feedback, FileChange, HistoryActor, HistoryChange,
+    HistoryChangeKind, HistorySource, Plan, Position, Project, RunStatus, SharedState,
 };
 
 pub struct PlannerHandler {
@@ -90,7 +93,12 @@ struct ClearPlanParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-struct GetAllFeedbackParams {}
+struct GetAllFeedbackParams {
+    /// Only feedback on this plan's cards. In a session FlowPlan started,
+    /// feedback is always limited to the card being run.
+    #[serde(default)]
+    plan_id: Option<String>,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct AnswerFeedbackParams {
@@ -127,6 +135,45 @@ struct FileChangeEntry {
     language: Option<String>,
     change_type: Option<String>,
 }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct StartCardParams {
+    /// Omit when FlowPlan started this session: it already knows the card.
+    #[serde(default)]
+    plan_id: Option<String>,
+    /// Omit when FlowPlan started this session: it already knows the card.
+    #[serde(default)]
+    card_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum CompletionStatus {
+    /// The card's goal is met and verified.
+    Done,
+    /// You could not finish; the summary says what blocked you.
+    Failed,
+    /// The card turned out to be unnecessary; the summary says why.
+    Skipped,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct CompleteCardParams {
+    status: CompletionStatus,
+    /// Handoff note for the person and later cards: what changed, how you
+    /// verified it (command and result), and anything the next card needs.
+    /// Under about 120 words.
+    summary: String,
+    /// Omit when FlowPlan started this session.
+    #[serde(default)]
+    plan_id: Option<String>,
+    /// Omit when FlowPlan started this session.
+    #[serde(default)]
+    card_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct GetExecutionGuideParams {}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct ReorderCardsParams {
@@ -207,8 +254,48 @@ fn card_summary_json(projects: &[Project], plan: &Plan, card: &Card) -> serde_js
         "files": card.files,
         "dependencies": card.dependencies,
         "hasFileChanges": !card.file_changes.is_empty(),
+        "status": card.run.status,
+        "resultSummary": card.run.summary,
         "order": card.order,
     })
+}
+
+fn tool_error(message: impl Into<String>) -> CallToolResult {
+    CallToolResult::error(vec![Content::text(message.into())])
+}
+
+/// Which card a status tool acts on: the session's own card when the call
+/// carries a FlowPlan session token, else the ids the agent passed.
+fn resolve_run_target(
+    ctx: &RequestContext<RoleServer>,
+    plan_id: Option<String>,
+    card_id: Option<String>,
+) -> Result<(String, String, Option<String>), CallToolResult> {
+    let caller = ctx
+        .extensions
+        .get::<http::request::Parts>()
+        .map(|parts| runs::caller_from_headers(&parts.headers))
+        .unwrap_or(Caller::Anonymous);
+    match caller {
+        Caller::Session(run) => {
+            if card_id.as_deref().is_some_and(|id| id != run.card_id) {
+                return Err(tool_error(format!(
+                    "This session runs card '{}'. It cannot change another card's status; finish this one and tell the person which card should run next.",
+                    run.card_id
+                )));
+            }
+            Ok((run.plan_id, run.card_id, Some(run.session_id)))
+        }
+        Caller::Expired => Err(tool_error(
+            "This FlowPlan session has ended (its terminal was closed), so it can no longer change card status.",
+        )),
+        Caller::Anonymous => match (plan_id, card_id) {
+            (Some(plan_id), Some(card_id)) => Ok((plan_id, card_id, None)),
+            _ => Err(tool_error(
+                "Pass plan_id and card_id. (They are only optional in sessions FlowPlan started from its Run button.)",
+            )),
+        },
+    }
 }
 
 fn append_agent_history(
@@ -372,6 +459,7 @@ impl PlannerHandler {
                 card_type: entry.card_type,
                 project_id: card_project,
                 legacy_repo: String::new(),
+                run: Default::default(),
                 files: entry.files,
                 dependencies: resolved_dependencies,
                 file_changes: entry
@@ -552,6 +640,147 @@ impl PlannerHandler {
     }
 
     #[tool(
+        description = "Mark a card as running. Call it before you change anything for the card. In a session FlowPlan started, no arguments are needed."
+    )]
+    async fn start_card(
+        &self,
+        Parameters(params): Parameters<StartCardParams>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (plan_id, card_id, session_id) =
+            match resolve_run_target(&ctx, params.plan_id, params.card_id) {
+                Ok(target) => target,
+                Err(error) => return Ok(error),
+            };
+        let mut state = self.state.write().await;
+        let Some(plan) = state.plans.iter_mut().find(|plan| plan.id == plan_id) else {
+            return Ok(tool_error(format!("Plan '{plan_id}' not found")));
+        };
+        let plan_title = plan.title.clone();
+        let Some(card) = plan.steps.iter_mut().find(|card| card.id == card_id) else {
+            return Ok(tool_error(format!(
+                "Card '{card_id}' not found in plan '{plan_id}'"
+            )));
+        };
+        if card.run.status == RunStatus::Running
+            && session_id.is_none()
+            && card.run.session_id.is_some()
+        {
+            return Ok(tool_error(
+                "This card is already running in a FlowPlan terminal. Pick another card, or ask the person to stop that run.",
+            ));
+        }
+        let tool = card.run.tool;
+        card.run = CardRun {
+            status: RunStatus::Running,
+            summary: None,
+            started_at: card
+                .run
+                .started_at
+                .filter(|_| session_id.is_some())
+                .or(Some(state::now_millis())),
+            finished_at: None,
+            tool,
+            session_id: session_id.or(card.run.session_id.take()),
+            exit_code: None,
+        };
+        let title = card.title.clone();
+        let dependencies = card.dependencies.clone();
+        let unfinished: Vec<String> = plan
+            .steps
+            .iter()
+            .filter(|candidate| {
+                dependencies.contains(&candidate.id) && !candidate.run.status.is_finished()
+            })
+            .map(|candidate| candidate.title.clone())
+            .collect();
+        state::save_state(&state);
+        let mut text = format!("Card '{title}' in plan '{plan_title}' is now running.");
+        if !unfinished.is_empty() {
+            text.push_str(&format!(
+                " Note: these cards it depends on are not done yet: {}. Check that what you need from them exists before relying on it.",
+                unfinished.join(", ")
+            ));
+        }
+        Ok(CallToolResult::success(vec![Content::text(text)]))
+    }
+
+    #[tool(
+        description = "Report the result of the card you ran: done, failed or skipped, with a short handoff summary. Call it once, at the end, after verifying your work."
+    )]
+    async fn complete_card(
+        &self,
+        Parameters(params): Parameters<CompleteCardParams>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (plan_id, card_id, _) = match resolve_run_target(&ctx, params.plan_id, params.card_id) {
+            Ok(target) => target,
+            Err(error) => return Ok(error),
+        };
+        let summary = params.summary.trim().to_string();
+        if summary.is_empty() {
+            return Ok(tool_error(
+                "summary is empty. Say what changed and how you verified it; later cards rely on it.",
+            ));
+        }
+        let mut state = self.state.write().await;
+        let Some(plan) = state.plans.iter_mut().find(|plan| plan.id == plan_id) else {
+            return Ok(tool_error(format!("Plan '{plan_id}' not found")));
+        };
+        let Some(card) = plan.steps.iter_mut().find(|card| card.id == card_id) else {
+            return Ok(tool_error(format!(
+                "Card '{card_id}' not found in plan '{plan_id}'"
+            )));
+        };
+        card.run.status = match params.status {
+            CompletionStatus::Done => RunStatus::Done,
+            CompletionStatus::Failed => RunStatus::Failed,
+            CompletionStatus::Skipped => RunStatus::Skipped,
+        };
+        card.run.summary = Some(summary.chars().take(4000).collect());
+        card.run.finished_at = Some(state::now_millis());
+        let finished_id = card.id.clone();
+        // Cards that just became ready: every dependency finished.
+        let ready: Vec<String> = plan
+            .steps
+            .iter()
+            .filter(|candidate| {
+                candidate.run.status == RunStatus::Pending
+                    && candidate.dependencies.contains(&finished_id)
+                    && candidate.dependencies.iter().all(|id| {
+                        plan.steps
+                            .iter()
+                            .find(|dependency| &dependency.id == id)
+                            .is_some_and(|dependency| dependency.run.status.is_finished())
+                    })
+            })
+            .map(|candidate| candidate.title.clone())
+            .collect();
+        state::save_state(&state);
+        let mut text =
+            "Recorded. The card's status and summary are now on the FlowPlan graph.".to_string();
+        if !ready.is_empty() {
+            text.push_str(&format!(
+                " Now ready to run: {}. Do not start them yourself; tell the person, who decides what runs next.",
+                ready.join(", ")
+            ));
+        }
+        Ok(CallToolResult::success(vec![Content::text(text)]))
+    }
+
+    #[tool(
+        description = "How to run a FlowPlan card: the start → work → verify → complete loop, how to write the summary, and when to ask the person. Read it before running a card if you were not given these instructions."
+    )]
+    async fn get_execution_guide(
+        &self,
+        Parameters(_params): Parameters<GetExecutionGuideParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(CallToolResult::success(vec![Content::text(
+            crate::agents::EXECUTE_GUIDE,
+        )]))
+    }
+
+    #[tool(
         description = "List the projects (folders) FlowPlan knows, with how many plans each has. A project is created automatically when create_plan gets a new project_path."
     )]
     async fn list_projects(
@@ -644,16 +873,43 @@ impl PlannerHandler {
         Ok(CallToolResult::success(vec![Content::text("Plan cleared")]))
     }
 
-    #[tool(description = "Get pending unread feedback entries.")]
+    #[tool(
+        description = "Get pending feedback from the person: questions to answer and directives or issues to act on. Pass plan_id to limit it to one plan."
+    )]
     async fn get_all_feedback(
         &self,
-        Parameters(_params): Parameters<GetAllFeedbackParams>,
+        Parameters(params): Parameters<GetAllFeedbackParams>,
+        ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
+        let caller = ctx
+            .extensions
+            .get::<http::request::Parts>()
+            .map(|parts| runs::caller_from_headers(&parts.headers))
+            .unwrap_or(Caller::Anonymous);
         let state = self.state.read().await;
+        // A session sees only its own card's feedback: feedback on other
+        // cards is for the agents that run them.
+        let card_scope: Option<Vec<String>> = match (&caller, &params.plan_id) {
+            (Caller::Session(run), _) => Some(vec![run.card_id.clone()]),
+            (_, Some(plan_id)) => Some(
+                state
+                    .plans
+                    .iter()
+                    .find(|plan| &plan.id == plan_id)
+                    .map(|plan| plan.steps.iter().map(|card| card.id.clone()).collect())
+                    .unwrap_or_default(),
+            ),
+            _ => None,
+        };
         let pending: Vec<&Feedback> = state
             .feedbacks
             .iter()
             .filter(|feedback| !feedback.read && feedback.answer.is_none())
+            .filter(|feedback| {
+                card_scope
+                    .as_ref()
+                    .is_none_or(|cards| cards.contains(&feedback.card_id))
+            })
             .collect();
         Ok(CallToolResult::success(vec![Content::text(
             serde_json::to_string(&pending).unwrap_or_default(),

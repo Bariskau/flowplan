@@ -11,6 +11,8 @@ export interface Card {
   type: "research" | "planning" | "create" | "edit" | "test";
   /** Only set when the card works in a different project than its plan. */
   projectId?: string | null;
+  /** Execution state; missing on cards from older files. */
+  run?: CardRun;
   files: string[];
   dependencies: string[];
   fileChanges?: Record<string, FileChange>;
@@ -30,6 +32,58 @@ export interface Plan {
 }
 
 export type CliTool = "claude" | "codex" | "agy";
+export type SessionTool = CliTool | "shell";
+
+export type RunStatus = "pending" | "running" | "done" | "failed" | "skipped" | "needs_review";
+
+export interface CardRun {
+  status: RunStatus;
+  summary?: string | null;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+  tool?: CliTool | null;
+  sessionId?: string | null;
+  exitCode?: number | null;
+}
+
+export interface CliInfo {
+  tool: CliTool;
+  label: string;
+  installed: boolean;
+  path?: string | null;
+  version?: string | null;
+  mcpReady: boolean;
+  installCommand: string;
+  docsUrl: string;
+  connectCommand: string;
+}
+
+export interface TerminalSessionInfo {
+  id: string;
+  tool: SessionTool;
+  title: string;
+  cwd: string;
+  projectId?: string | null;
+  planId?: string | null;
+  cardId?: string | null;
+  startedAt: number;
+  exitCode?: number | null;
+}
+
+export interface RunPreflight {
+  projectId?: string | null;
+  projectName?: string | null;
+  projectPath?: string | null;
+  otherProjectThanPlan: boolean;
+  folderExists: boolean;
+  isGitRepo: boolean;
+  dirtyFiles?: number | null;
+  unfinishedDependencies: { id: string; title: string; status: RunStatus }[];
+  runningSessionId?: string | null;
+  othersRunningInFolder: string[];
+  mcpServerUp: boolean;
+  defaultCli?: CliTool | null;
+}
 
 /** A folder on disk that plans belong to. Machine-local; never synced to peers. */
 export interface Project {

@@ -263,17 +263,7 @@ pub async fn reveal_project(
     if !Path::new(&path).is_dir() {
         return Err(format!("Folder not found: {path}"));
     }
-    #[cfg(target_os = "macos")]
-    let opener = "open";
-    #[cfg(target_os = "windows")]
-    let opener = "explorer";
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    let opener = "xdg-open";
-    std::process::Command::new(opener)
-        .arg(&path)
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    crate::execute::reveal(&path)
 }
 
 #[cfg(test)]

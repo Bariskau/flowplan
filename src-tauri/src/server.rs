@@ -421,6 +421,7 @@ async fn add_card_rest(
         card_type: parse_card_type(&input.card_type),
         project_id: card_project,
         legacy_repo: String::new(),
+        run: Default::default(),
         files: input.files,
         dependencies: input.dependencies,
         file_changes: input.file_changes.unwrap_or_default(),
@@ -621,6 +622,7 @@ async fn fork_plan_rest(
             card_type: card.card_type.clone(),
             project_id: card.project_id.clone(),
             legacy_repo: String::new(),
+            run: Default::default(),
             files: card.files.clone(),
             dependencies: card
                 .dependencies

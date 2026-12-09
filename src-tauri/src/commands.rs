@@ -104,6 +104,7 @@ fn fork_plan_snapshot(
             card_type: card.card_type.clone(),
             project_id: card.project_id.clone(),
             legacy_repo: String::new(),
+            run: Default::default(),
             files: card.files.clone(),
             dependencies: card
                 .dependencies
@@ -469,6 +470,7 @@ pub async fn add_card(
         card_type,
         project_id: card_project,
         legacy_repo: String::new(),
+        run: Default::default(),
         files: card.files,
         dependencies: card.dependencies,
         file_changes: card.file_changes.unwrap_or_default(),
@@ -670,6 +672,9 @@ pub async fn apply_peer_snapshot(
         .as_ref()
         .and_then(|previous| previous.project_id.clone());
     state::adopt_foreign_plan(&mut s, &mut plan, local_project);
+    if let Some(previous) = &before_plan {
+        state::merge_peer_runs(&mut plan, previous);
+    }
     match s.plans.iter_mut().find(|candidate| candidate.id == plan.id) {
         Some(existing) => *existing = plan.clone(),
         None => s.plans.insert(0, plan.clone()),

@@ -73,6 +73,7 @@ function toCard(cardId: string, cardMap: Y.Map<unknown>): Card {
       {},
     ),
     order: typeof cardMap.get("order") === "number" ? (cardMap.get("order") as number) : 0,
+    run: parseJsonValue<Card["run"]>(cardMap.get("run_json"), undefined),
   };
 }
 
@@ -145,6 +146,9 @@ export class FlowPlanCollabDoc {
         cardMap.set("files_json", JSON.stringify(card.files ?? []));
         cardMap.set("dependencies_json", JSON.stringify(card.dependencies ?? []));
         cardMap.set("file_changes_json", JSON.stringify(card.fileChanges ?? {}));
+        // Run status is shown to peers; the terminal itself stays on the
+        // machine that runs it.
+        cardMap.set("run_json", JSON.stringify(card.run ?? { status: "pending" }));
       }
 
       const nextPositionIds = new Set(Object.keys(snapshot.positions));

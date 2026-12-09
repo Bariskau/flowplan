@@ -1,5 +1,9 @@
+mod agents;
 mod commands;
+mod execute;
 mod projects;
+mod pty;
+mod runs;
 mod server;
 mod state;
 mod tools;
@@ -7,7 +11,7 @@ mod tools;
 use std::sync::Arc;
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder},
-    Manager, RunEvent,
+    Emitter, Manager, RunEvent,
 };
 use tauri_plugin_updater::UpdaterExt;
 use tokio::sync::RwLock;
@@ -83,6 +87,7 @@ fn main() {
     let app = tauri::Builder::default()
         .runtime(tauri_runtime_wry::Wry::default())
         .manage(app_state.clone())
+        .manage(pty::PtyManager::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_app_state,
             commands::add_feedback,
@@ -110,6 +115,21 @@ fn main() {
             projects::set_plan_project,
             projects::check_projects,
             projects::reveal_project,
+            pty::pty_spawn,
+            pty::pty_attach,
+            pty::pty_write,
+            pty::pty_resize,
+            pty::pty_kill,
+            pty::pty_close,
+            pty::pty_list,
+            pty::quit_app,
+            execute::detect_cli_tools,
+            execute::preflight_run,
+            execute::set_card_status,
+            execute::mcp_server_status,
+            execute::live_session_count,
+            execute::reveal_path,
+            execute::open_external_url,
         ])
         .setup(move |app| {
             app.handle()
@@ -200,7 +220,7 @@ fn main() {
                     let year = chrono::Utc::now().format("%Y");
                     show_dialog(app, "About FlowPlan", &format!("v{version}\n\nA visual plan board for AI coding agents.\n\n© {year} Barış Özer. All rights reserved."));
                 } else if event.id() == "quit" {
-                    app.exit(0);
+                    request_quit(app);
                 } else if event.id() == MENU_CHECK_FOR_UPDATES {
                     let handle = app.clone();
                     tauri::async_runtime::spawn(async move {
@@ -211,6 +231,7 @@ fn main() {
 
             match server::bind_listener() {
                 Ok(listener) => {
+                    execute::MCP_SERVER_UP.store(true, std::sync::atomic::Ordering::Relaxed);
                     tauri::async_runtime::spawn(async move {
                         if let Err(error) = server::run_server(server_state, listener, server_ct).await {
                             eprintln!("[FlowPlan] Server error: {error}");
@@ -228,9 +249,62 @@ fn main() {
         .expect("error while building tauri application");
 
     let shutdown_ct = ct.clone();
-    app.run(move |_app_handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(move |app_handle, event| match event {
+        // Closing the window or quitting from the Dock: ask first when agents
+        // are still running. `app.exit()` (after the user confirmed) carries
+        // an exit code and is let through.
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => {
+            if app_handle.state::<pty::PtyManager>().live_count() > 0 {
+                api.prevent_exit();
+                request_quit(app_handle);
+            }
+        }
+        RunEvent::WindowEvent {
+            event: tauri::WindowEvent::CloseRequested { api, .. },
+            ..
+        } => {
+            if app_handle.state::<pty::PtyManager>().live_count() > 0 {
+                api.prevent_close();
+                request_quit(app_handle);
+            }
+        }
+        RunEvent::Exit => {
+            // Last resort: never leave agent processes behind.
+            let killed = app_handle.state::<pty::PtyManager>().kill_all();
+            if !killed.is_empty() {
+                let shared = app_handle.state::<state::SharedState>().inner().clone();
+                tauri::async_runtime::block_on(async move {
+                    let mut s = shared.write().await;
+                    for info in killed {
+                        if let Some(card) = s
+                            .plans
+                            .iter_mut()
+                            .filter(|plan| Some(&plan.id) == info.plan_id.as_ref())
+                            .flat_map(|plan| plan.steps.iter_mut())
+                            .find(|card| Some(&card.id) == info.card_id.as_ref())
+                        {
+                            if card.run.session_id.as_deref() == Some(info.id.as_str()) {
+                                card.run = state::CardRun::default();
+                            }
+                        }
+                    }
+                    state::save_state(&s);
+                });
+            }
             shutdown_ct.cancel();
         }
+        _ => {}
     });
+}
+
+/// Quits now, or asks the window to confirm when terminals are running.
+fn request_quit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    let running = app.state::<pty::PtyManager>().live_count();
+    if running == 0 {
+        app.exit(0);
+    } else {
+        let _ = app.emit("confirm-quit", running);
+    }
 }

@@ -106,6 +106,88 @@ pub struct Card {
     pub file_changes: HashMap<String, FileChange>,
     #[serde(default)]
     pub order: u32,
+    /// Execution state. Not part of history diffs: running a card is not an
+    /// edit to the plan.
+    #[serde(default)]
+    pub run: CardRun,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    #[default]
+    Pending,
+    Running,
+    Done,
+    Failed,
+    Skipped,
+    /// The agent exited without reporting a result; the user decides.
+    NeedsReview,
+}
+
+impl RunStatus {
+    pub fn is_finished(self) -> bool {
+        matches!(self, RunStatus::Done | RunStatus::Skipped)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CardRun {
+    #[serde(default)]
+    pub status: RunStatus,
+    /// What the agent reported in complete_card (or why it failed).
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub started_at: Option<u64>,
+    #[serde(default)]
+    pub finished_at: Option<u64>,
+    #[serde(default)]
+    pub tool: Option<CliTool>,
+    /// The terminal session running the card, while it runs.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// Exit code of the last terminal session, if it ended.
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+}
+
+/// Cards left `running` by a previous app run have no terminal any more.
+fn run_stamp(run: &CardRun) -> u64 {
+    run.finished_at.max(run.started_at).unwrap_or(0)
+}
+
+/// Run status from a peer: a peer's terminal session means nothing on this
+/// machine, and a run this machine started (or settled more recently) wins.
+pub fn merge_peer_runs(incoming: &mut Plan, local: &Plan) {
+    for card in &mut incoming.steps {
+        card.run.session_id = None;
+        if let Some(mine) = local.steps.iter().find(|candidate| candidate.id == card.id) {
+            if mine.run.session_id.is_some() || run_stamp(&mine.run) > run_stamp(&card.run) {
+                card.run = mine.run.clone();
+            }
+        }
+    }
+}
+
+pub fn recover_orphaned_runs(state: &mut AppState) -> bool {
+    let mut changed = false;
+    for card in state
+        .plans
+        .iter_mut()
+        .flat_map(|plan| plan.steps.iter_mut())
+    {
+        if card.run.status == RunStatus::Running {
+            card.run.status = RunStatus::NeedsReview;
+            card.run.session_id = None;
+            card.run.summary.get_or_insert_with(|| {
+                "FlowPlan closed while this card was running. Check the changes, then mark it done or run it again.".to_string()
+            });
+            changed = true;
+        }
+    }
+    changed
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -205,7 +287,12 @@ fn quarantine_corrupt_file(path: &std::path::Path, error: &str) {
 }
 
 pub fn load_state() -> AppState {
-    load_state_from(&state_file())
+    let path = state_file();
+    let mut state = load_state_from(&path);
+    if recover_orphaned_runs(&mut state) {
+        save_state_to(&state, &path);
+    }
+    state
 }
 
 /// Turns user or agent input into a canonical absolute folder path: trims,
@@ -1115,6 +1202,7 @@ mod tests {
             card_type: CardType::Edit,
             project_id: None,
             legacy_repo: String::new(),
+            run: Default::default(),
             files: Vec::new(),
             dependencies: dependencies.iter().map(|d| d.to_string()).collect(),
             file_changes: HashMap::new(),

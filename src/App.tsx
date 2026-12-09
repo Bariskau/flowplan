@@ -40,6 +40,10 @@ import ConnectPlanModal from "./components/ConnectPlanModal";
 import AvatarGroup from "./components/AvatarGroup";
 import CollabCursorLayer from "./components/CollabCursorLayer";
 import Button from "./components/ui/Button";
+import ConfirmDialog from "./components/ui/ConfirmDialog";
+import TerminalPanel from "./components/TerminalPanel";
+import { RunSection, useRunFlow } from "./components/RunFlow";
+import { terminals } from "./lib/terminals";
 
 const EMPTY_STEPS: Card[] = [];
 const EMPTY_PLAN_POSITIONS: Record<string, { x: number; y: number }> = {};
@@ -138,13 +142,22 @@ function cloneValue<T>(value: T): T {
 
 /** Collab snapshots carry no project folders (they are machine-local), so a
  *  shared plan keeps this machine's project assignment. */
+function runStamp(card: Card | undefined) {
+  return Math.max(card?.run?.startedAt ?? 0, card?.run?.finishedAt ?? 0);
+}
+
+/** Project folders are machine-local; so is a run this machine started. */
 function withLocalProjects(shared: Plan, local: Plan | undefined): Plan {
   if (!local) return { ...shared, projectId: null };
-  const localCards = new Map(local.steps.map((card) => [card.id, card.projectId ?? null]));
+  const localCards = new Map(local.steps.map((card) => [card.id, card]));
   return {
     ...shared,
     projectId: local.projectId ?? null,
-    steps: shared.steps.map((card) => ({ ...card, projectId: localCards.get(card.id) ?? null })),
+    steps: shared.steps.map((card) => {
+      const mine = localCards.get(card.id);
+      const run = mine?.run && (mine.run.sessionId || runStamp(mine) > runStamp(card)) ? mine.run : card.run;
+      return { ...card, projectId: mine?.projectId ?? null, run };
+    }),
   };
 }
 
@@ -227,6 +240,7 @@ function buildSharedSnapshotSignature(snapshot: SharedPlanSnapshot | null) {
   if (!snapshot) return null;
   return JSON.stringify({
     plan: normalizePlan(snapshot.plan),
+    runs: snapshot.plan.steps.map((card) => [card.id, card.run?.status ?? "pending", card.run?.summary ?? null]),
     positions: normalizePositions(snapshot.positions),
     feedbacks: [...snapshot.feedbacks]
       .sort((left, right) => left.timestamp - right.timestamp || left.id.localeCompare(right.id))
@@ -330,6 +344,9 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [codeViewer, setCodeViewer] = useState<{ path: string; change: FileChange; cardId: string } | null>(null);
   const [histOpen, setHistOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [quitPrompt, setQuitPrompt] = useState<number | null>(null);
+  const pollNowRef = useRef<() => void>(() => {});
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [selectedHistoryEntryId, setSelectedHistoryEntryId] = useState<string | null>(null);
   const [oldCard, setOldCard] = useState<Card | null>(null);
@@ -819,6 +836,7 @@ export default function App() {
         if (alive) setConnected(false);
       }
     };
+    pollNowRef.current = () => void poll();
     poll();
     const iv = setInterval(poll, 2500);
     return () => {
@@ -1664,6 +1682,72 @@ export default function App() {
     [projects, runProjectAction, showToast],
   );
 
+  const runFlow = useRunFlow({
+    plans,
+    projects,
+    chooseProjectForPlan: async (planId) => {
+      const projectId = await chooseProjectFolder("Choose the folder the agent should work in");
+      if (!projectId) return false;
+      const ok = await runProjectAction("Could not move plan", () => api.setPlanProject(planId, projectId));
+      pollNowRef.current();
+      return ok;
+    },
+    relinkProject: handleRelinkProject,
+    openTerminal: () => setTerminalOpen(true),
+    showCard: (planId, cardId) => {
+      setActivePlanId(planId);
+      setSelectedCardId(cardId);
+    },
+    notify: (title, detail, error) => showToast(title, detail, error),
+    refresh: () => pollNowRef.current(),
+  });
+  const handleRunCard = useCallback(
+    (cardId: string) => {
+      const planId = activePlanIdRef.current;
+      if (planId) void runFlow.requestRun(planId, cardId);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runFlow.requestRun],
+  );
+
+  // Terminals that kept running while the window reloaded.
+  useEffect(() => {
+    if (!api.isDesktop()) return;
+    void terminals.restore().then(() => {
+      if (terminals.runningCount() > 0) setTerminalOpen(true);
+    });
+  }, []);
+
+  // ⌘J shows and hides the terminal.
+  useEffect(() => {
+    if (!api.isDesktop()) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "j") {
+        event.preventDefault();
+        setTerminalOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Quitting with agents still running asks first.
+  useEffect(() => {
+    if (!api.isDesktop()) return;
+    let stop: (() => void) | null = null;
+    let cancelled = false;
+    void import("@tauri-apps/api/event").then(({ listen }) =>
+      listen<number>("confirm-quit", (event) => setQuitPrompt(event.payload)).then((unlisten) => {
+        if (cancelled) unlisten();
+        else stop = unlisten;
+      }),
+    );
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, []);
+
   const handleRenameProject = useCallback(
     (projectId: string, name: string) => runProjectAction("Could not rename project", () => api.renameProject(projectId, name)),
     [runProjectAction],
@@ -2203,6 +2287,9 @@ export default function App() {
   const canvasPlanTitle = historySnapshot?.title ?? plan?.title ?? "";
   const canvasPlanId = historySnapshot?.id ?? plan?.id ?? "";
   const canvasReadOnly = !!historySnapshot;
+  // Cards run on the machine that owns the plan: not in the browser, and not
+  // for someone who joined another person's room.
+  const canRunCards = api.isDesktop() && (!collabSessionForPlan || collabSessionForPlan.status === "hosting");
   const canvasReadOnlyLabel =
     historySnapshot && activeHistoryEntry ? `History snapshot · r${activeHistoryEntry.revision}` : undefined;
   const historyDetailLabel =
@@ -2261,6 +2348,7 @@ export default function App() {
               onExportSvgReady={handleExportSvgReady}
               readOnly={canvasReadOnly}
               readOnlyLabel={canvasReadOnlyLabel}
+              onRunCard={canRunCards ? handleRunCard : undefined}
               onFrameChange={setCanvasFrame}
               onViewportChange={setCanvasViewport}
               projectNames={projectNames}
@@ -2311,6 +2399,8 @@ export default function App() {
             plan={plan}
             onToggleHistory={handleToggleHistory}
             historyOpen={histOpen}
+            terminalOpen={terminalOpen}
+            onToggleTerminal={api.isDesktop() ? () => setTerminalOpen((open) => !open) : undefined}
             onExportSvg={exportSvg}
             onExportJson={exportJson}
             onAddCard={handleNewCard}
@@ -2477,6 +2567,17 @@ export default function App() {
             card={selectedCard}
             projects={projects}
             planProjectId={plan?.projectId ?? null}
+            runSection={
+              plan && (canRunCards || (selectedCard.run && selectedCard.run.status !== "pending")) ? (
+                <RunSection
+                  card={selectedCard}
+                  planId={plan.id}
+                  canRun={canRunCards && !canvasReadOnly}
+                  onRun={() => handleRunCard(selectedCard.id)}
+                  onSetStatus={(planId, cardId, status) => void runFlow.setStatus(planId, cardId, status)}
+                />
+              ) : undefined
+            }
             feedbacks={feedbacks.filter((f) => f.cardId === selectedCard.id)}
             onClose={() => setSelectedCardId(null)}
             onAddFeedback={async (c, t, x) => {
@@ -2772,6 +2873,48 @@ export default function App() {
             </Button>
           </div>
         </div>
+      )}
+
+      {runFlow.element}
+
+      <TerminalPanel
+        open={terminalOpen}
+        onClose={() => setTerminalOpen(false)}
+        project={projects.find((candidate) => candidate.id === plan?.projectId) ?? null}
+        leftOffset="calc(var(--spacing-fp-sidebar) + var(--spacing-fp-gap) * 2)"
+        rightOffset={presenceRightOffset}
+        onShowCard={(planId, cardId) => {
+          setActivePlanId(planId);
+          setSelectedCardId(cardId);
+        }}
+        onError={(title, detail) => showToast(title, detail, true)}
+      />
+
+      {quitPrompt !== null && (
+        <ConfirmDialog
+          title={quitPrompt === 1 ? "A terminal is still running" : `${quitPrompt} terminals are still running`}
+          onCancel={() => setQuitPrompt(null)}
+          actions={[
+            {
+              label: "Quit and stop them",
+              variant: "danger",
+              onClick: () => {
+                setQuitPrompt(null);
+                void api.quitApp();
+              },
+            },
+            {
+              label: "Show terminals",
+              onClick: () => {
+                setQuitPrompt(null);
+                setTerminalOpen(true);
+              },
+            },
+          ]}
+        >
+          Quitting stops them. Cards that were running go back to not started; files the agents already changed stay
+          as they are.
+        </ConfirmDialog>
       )}
 
       {toast && (

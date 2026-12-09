@@ -347,3 +347,35 @@
     font-family: ui-monospace, monospace;
   }
 }
+
+/* ---- Embedded terminal ---- */
+.fp-terminal-host {
+  position: absolute;
+  inset: 0;
+  padding: 8px 4px 4px 12px;
+}
+.fp-terminal-host .xterm,
+.fp-terminal-host .xterm-viewport {
+  background: transparent !important;
+}
+.fp-terminal-host .xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+}
+@keyframes fp-run-pulse {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.55), 0 0 18px rgba(96, 165, 250, 0.18); }
+  50% { box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.9), 0 0 28px rgba(96, 165, 250, 0.35); }
+}
+.fp-card-running {
+  animation: fp-run-pulse 1.8s ease-in-out infinite;
+}
+@keyframes fp-terminal-in {
+  from { transform: translateY(16px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.animate-terminal-in {
+  animation: fp-terminal-in 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fp-card-running, .animate-terminal-in { animation: none; }
+}

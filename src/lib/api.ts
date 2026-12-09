@@ -6,8 +6,13 @@ import type {
   PlanHistory,
   Project,
   ProjectHealth,
+  CliInfo,
+  RunPreflight,
+  RunStatus,
+  SessionTool,
+  TerminalSessionInfo,
 } from "../types";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 export const LOCAL_API_BASE = "http://127.0.0.1:3100/api";
 type MutationSource = "rest" | "undo" | "redo";
@@ -371,4 +376,99 @@ export async function checkProjects(): Promise<Record<string, ProjectHealth>> {
 export async function revealProject(projectId: string): Promise<void> {
   if (!isTauriRuntime()) requireDesktop("Opening a folder");
   await invoke("reveal_project", { projectId });
+}
+
+/* ---- Terminal & runs (desktop only) ---- */
+
+export function isDesktop() {
+  return isTauriRuntime();
+}
+
+export async function detectCliTools(): Promise<CliInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<CliInfo[]>("detect_cli_tools");
+}
+
+export async function preflightRun(planId: string, cardId: string): Promise<RunPreflight> {
+  if (!isTauriRuntime()) requireDesktop("Running a card");
+  return invoke<RunPreflight>("preflight_run", { planId, cardId });
+}
+
+export async function setCardStatus(
+  planId: string,
+  cardId: string,
+  status: Exclude<RunStatus, "running" | "needs_review">,
+  summary?: string,
+): Promise<void> {
+  if (!isTauriRuntime()) requireDesktop("Changing a card's status");
+  await invoke("set_card_status", { planId, cardId, status, summary });
+}
+
+export async function mcpServerStatus(): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  return invoke<boolean>("mcp_server_status");
+}
+
+export async function revealPath(path: string): Promise<void> {
+  if (!isTauriRuntime()) requireDesktop("Opening a folder");
+  await invoke("reveal_path", { path });
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open(url, "_blank", "noopener");
+    return;
+  }
+  await invoke("open_external_url", { url });
+}
+
+function bytesChannel(onData: (bytes: Uint8Array) => void) {
+  const channel = new Channel<ArrayBuffer | number[]>();
+  channel.onmessage = (message) => {
+    onData(message instanceof ArrayBuffer ? new Uint8Array(message) : Uint8Array.from(message));
+  };
+  return channel;
+}
+
+export async function ptySpawn(options: {
+  tool: SessionTool;
+  projectId?: string | null;
+  planId?: string | null;
+  cardId?: string | null;
+  cols: number;
+  rows: number;
+  onData: (bytes: Uint8Array) => void;
+}): Promise<TerminalSessionInfo> {
+  if (!isTauriRuntime()) requireDesktop("The terminal");
+  const { onData, ...rest } = options;
+  return invoke<TerminalSessionInfo>("pty_spawn", { ...rest, onData: bytesChannel(onData) });
+}
+
+export async function ptyAttach(sessionId: string, onData: (bytes: Uint8Array) => void): Promise<TerminalSessionInfo> {
+  return invoke<TerminalSessionInfo>("pty_attach", { sessionId, onData: bytesChannel(onData) });
+}
+
+export async function ptyWrite(sessionId: string, data: string): Promise<void> {
+  await invoke("pty_write", { sessionId, data });
+}
+
+export async function ptyResize(sessionId: string, cols: number, rows: number): Promise<void> {
+  await invoke("pty_resize", { sessionId, cols, rows });
+}
+
+export async function ptyKill(sessionId: string): Promise<void> {
+  await invoke("pty_kill", { sessionId });
+}
+
+export async function ptyClose(sessionId: string): Promise<void> {
+  await invoke("pty_close", { sessionId });
+}
+
+export async function ptyList(): Promise<TerminalSessionInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<TerminalSessionInfo[]>("pty_list");
+}
+
+export async function quitApp(): Promise<void> {
+  await invoke("quit_app");
 }

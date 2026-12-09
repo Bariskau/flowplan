@@ -40,6 +40,8 @@ interface DetailDrawerProps {
   projects?: Project[];
   /** The plan's project; a card without its own project runs there. */
   planProjectId?: string | null;
+  /** Run status and actions, shown above the card's content. */
+  runSection?: React.ReactNode;
 }
 
 /* ---- Type icon helper ---- */
@@ -220,6 +222,7 @@ function DetailDrawer({
   onEditCard,
   projects = [],
   planProjectId = null,
+  runSection,
 }: DetailDrawerProps) {
   const [editing, setEditing] = useState(false);
   const [editTitle, setEditTitle] = useState(card.title);
@@ -320,6 +323,7 @@ function DetailDrawer({
 
       {/* ---- Scrollable content ---- */}
       <div className="flex-1 overflow-y-auto" style={{ scrollbarWidth: "none" }}>
+        {!editing && runSection}
         {editing ? (
           /* ======== EDIT MODE — modal-style form ======== */
           <div className="p-4 flex flex-col gap-4">

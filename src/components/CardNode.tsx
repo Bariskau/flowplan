@@ -4,7 +4,7 @@ import { TC } from "../lib/theme";
 import { Md } from "../lib/markdown";
 import { formatCardRef } from "../lib/refs";
 import type { Card, FileChange } from "../types";
-import { Folders, File, Copy, MagnifyingGlass, Compass, Plus, PencilSimple, Flask } from "@phosphor-icons/react";
+import { Folders, File, Copy, MagnifyingGlass, Compass, Plus, PencilSimple, Flask, Play, TerminalWindow, Check, X as XIcon, Warning, ArrowBendDownRight } from "@phosphor-icons/react";
 import CardTag from "./ui/CardTag";
 import FileTag from "./ui/FileTag";
 import { TYPE_TAG_VARIANT, TYPE_BG } from "../lib/cardTypes";
@@ -32,6 +32,62 @@ export interface CardNodeData extends Record<string, unknown> {
   highlight?: "added" | "modified" | null;
   /** Shown only for cards that run in a different project than their plan. */
   projectName?: string;
+  /** Every card it depends on is done or skipped, and it has not run yet. */
+  ready?: boolean;
+  /** Starts the Run flow, or shows the card's terminal while it runs. */
+  onRun?: (cardId: string) => void;
+}
+
+const STATUS_STYLE: Record<string, { label: string; className: string; icon: React.ReactNode }> = {
+  running: {
+    label: "Running",
+    className: "bg-[rgba(96,165,250,0.14)] text-[#93c5fd] ring-[rgba(96,165,250,0.3)]",
+    icon: <span className="h-1.5 w-1.5 rounded-full bg-[#60a5fa] animate-pulse" />,
+  },
+  done: {
+    label: "Done",
+    className: "bg-fp-success/12 text-fp-success ring-fp-success/30",
+    icon: <Check size={9} weight="bold" />,
+  },
+  failed: {
+    label: "Failed",
+    className: "bg-fp-danger/12 text-fp-danger ring-fp-danger/30",
+    icon: <XIcon size={9} weight="bold" />,
+  },
+  needs_review: {
+    label: "Review",
+    className: "bg-[rgba(247,201,92,0.12)] text-[#f7c95c] ring-[rgba(247,201,92,0.3)]",
+    icon: <Warning size={9} weight="bold" />,
+  },
+  skipped: {
+    label: "Skipped",
+    className: "bg-white/[0.05] text-white/45 ring-white/10",
+    icon: <ArrowBendDownRight size={9} weight="bold" />,
+  },
+};
+
+function StatusPill({ status, ready, summary }: { status: string; ready?: boolean; summary?: string | null }) {
+  const style = STATUS_STYLE[status];
+  if (!style && !ready) return null;
+  if (!style) {
+    return (
+      <span
+        className="inline-flex h-[18px] items-center gap-1 rounded-full px-1.5 text-[9.5px] font-medium text-fp-success/85 ring-1 ring-inset ring-fp-success/25"
+        title="All the cards it depends on are finished"
+      >
+        Ready
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`inline-flex h-[18px] items-center gap-1 rounded-full px-1.5 text-[9.5px] font-medium ring-1 ring-inset ${style.className}`}
+      title={summary ?? style.label}
+    >
+      {style.icon}
+      {style.label}
+    </span>
+  );
 }
 
 /* ---- CopyRef button ---- */
@@ -75,7 +131,9 @@ function ChangeDot({ changeType }: { changeType?: string }) {
 
 /* ---- Main node ---- */
 function CardNode({ data, selected, isConnectable }: NodeProps & { data: CardNodeData }) {
-  const { card, feedbackCount, planTitle, onFileClick, highlight, projectName } = data;
+  const { card, feedbackCount, planTitle, onFileClick, highlight, projectName, ready, onRun } = data;
+  const runStatus = card.run?.status ?? "pending";
+  const running = runStatus === "running";
 
   const tc = TC[card.type] || { l: card.type, c: "#10b981", bg: "rgba(16,185,129,0.10)" };
   const TypeIcon = TYPE_ICON[card.type];
@@ -94,8 +152,8 @@ function CardNode({ data, selected, isConnectable }: NodeProps & { data: CardNod
   return (
     <>
       <div
-        className={`card-node flex flex-col gap-1.5 p-3 cursor-grab relative rounded-2xl border transition-all duration-150 ease-out
-          ${selected ? "border-white/15" : "border-white/8 hover:border-white/12"}`}
+        className={`group/card card-node flex flex-col gap-1.5 p-3 cursor-grab relative rounded-2xl border transition-all duration-150 ease-out
+          ${selected ? "border-white/15" : "border-white/8 hover:border-white/12"} ${running ? "fp-card-running" : ""}`}
         style={{
           width: CW,
           minHeight: CH,
@@ -119,7 +177,28 @@ function CardNode({ data, selected, isConnectable }: NodeProps & { data: CardNod
 
           {feedbackCount > 0 && <CardTag variant="orange">{feedbackCount}</CardTag>}
 
+          <StatusPill status={runStatus} ready={ready && runStatus === "pending"} summary={card.run?.summary} />
+
           <span className="flex-1" />
+
+          {onRun && (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onRun(card.id);
+              }}
+              title={running ? "Show terminal" : "Run this card"}
+              aria-label={running ? "Show terminal" : "Run this card"}
+              className={`nodrag flex h-5 w-5 items-center justify-center rounded border-none bg-transparent cursor-pointer transition-all duration-150 ${
+                running
+                  ? "text-[#93c5fd] hover:bg-white/[0.06]"
+                  : "text-white/25 opacity-0 hover:bg-white/[0.06] hover:text-fp-success group-hover/card:opacity-100 focus-visible:opacity-100"
+              }`}
+            >
+              {running ? <TerminalWindow size={11} /> : <Play size={10} weight="fill" />}
+            </button>
+          )}
 
           <CopyRef card={card} planTitle={planTitle} />
         </div>

@@ -15,6 +15,7 @@ import {
   WarningCircle,
   ArrowSquareOut,
   LinkSimple,
+  TerminalWindow,
 } from "@phosphor-icons/react";
 import type { Plan, Project, ProjectHealth } from "../types";
 import IconButton from "./ui/IconButton";
@@ -24,6 +25,9 @@ interface ToolbarProps {
   plan: Plan;
   onToggleHistory: () => void;
   historyOpen: boolean;
+  /** Absent outside the desktop app. */
+  onToggleTerminal?: () => void;
+  terminalOpen?: boolean;
   onExportSvg: () => void;
   onExportJson: () => void;
   onAddCard: () => void;
@@ -147,6 +151,8 @@ function Toolbar({
   plan,
   onToggleHistory,
   historyOpen,
+  onToggleTerminal,
+  terminalOpen,
   onExportSvg,
   onExportJson,
   onAddCard,
@@ -232,6 +238,17 @@ function Toolbar({
             />
           </span>
         </div>
+
+        {onToggleTerminal && (
+          <IconButton
+            variant={terminalOpen ? "glassy" : "ghost"}
+            size="sm"
+            onClick={onToggleTerminal}
+            label="Terminal (⌘J)"
+            icon={<TerminalWindow size={13} weight="bold" />}
+            className={terminalOpen ? "bg-fp-glass-active border-fp-border-hover text-fp-text" : ""}
+          />
+        )}
 
         <IconButton
           variant={historyOpen ? "glassy" : "ghost"}
