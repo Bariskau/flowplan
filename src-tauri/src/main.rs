@@ -80,6 +80,7 @@ fn main() {
     let server_ct = ct.clone();
 
     let app = tauri::Builder::default()
+        .runtime(tauri_runtime_wry::Wry::default())
         .manage(app_state.clone())
         .invoke_handler(tauri::generate_handler![
             commands::get_app_state,
@@ -113,7 +114,10 @@ fn main() {
                     let _ = webview.with_webview(|wv| {
                         use gtk::prelude::*;
 
-                        let inner = wv.inner();
+                        let Some(wry_webview) = wv.downcast_ref::<tauri_runtime_wry::Webview>() else {
+                            return;
+                        };
+                        let inner = wry_webview.inner();
                         let widget: gtk::Widget = inner.clone().upcast();
 
                         // Kill WebKitGTK's default zoom gesture
