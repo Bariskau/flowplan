@@ -1,20 +1,45 @@
 import { useState } from "react";
-import { X, Plus } from "@phosphor-icons/react";
+import { X, Plus, FolderOpen } from "@phosphor-icons/react";
 import * as api from "../lib/api";
-import type { Plan } from "../types";
+import type { Plan, Project } from "../types";
 import useEscapeClose from "../hooks/useEscapeClose";
 import Button from "./ui/Button";
 import IconButton from "./ui/IconButton";
 
 interface NewPlanModalProps {
+  projects: Project[];
+  defaultProjectId?: string | null;
+  /** Opens the folder picker; resolves to the new project's id or null. */
+  onChooseFolder: () => Promise<string | null>;
   actorId?: string;
   actorAvatarSeed?: string;
   onClose: () => void;
   onCreated: (plan: Plan) => void;
 }
 
-export default function NewPlanModal({ actorId, actorAvatarSeed, onClose, onCreated }: NewPlanModalProps) {
+export default function NewPlanModal({
+  projects,
+  defaultProjectId = null,
+  onChooseFolder,
+  actorId,
+  actorAvatarSeed,
+  onClose,
+  onCreated,
+}: NewPlanModalProps) {
   const [title, setTitle] = useState("");
+  const [projectId, setProjectId] = useState<string>(defaultProjectId ?? "");
+  const [choosing, setChoosing] = useState(false);
+  const selectedProject = projects.find((project) => project.id === projectId) ?? null;
+
+  const chooseFolder = async () => {
+    setChoosing(true);
+    try {
+      const next = await onChooseFolder();
+      if (next) setProjectId(next);
+    } finally {
+      setChoosing(false);
+    }
+  };
   const [desc, setDesc] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -24,7 +49,15 @@ export default function NewPlanModal({ actorId, actorAvatarSeed, onClose, onCrea
     if (!title.trim() || saving) return;
     setSaving(true);
     try {
-      const result = await api.createPlan(title.trim(), "", desc.trim(), undefined, actorId, actorAvatarSeed);
+      const result = await api.createPlan(
+        title.trim(),
+        "",
+        desc.trim(),
+        undefined,
+        actorId,
+        actorAvatarSeed,
+        projectId || null,
+      );
       onCreated({
         id: result.id,
         title: title.trim(),
@@ -33,6 +66,7 @@ export default function NewPlanModal({ actorId, actorAvatarSeed, onClose, onCrea
         steps: [],
         createdAt: Date.now(),
         pinned: false,
+        projectId: projectId || null,
       });
     } catch {
       setSaving(false);
@@ -79,6 +113,39 @@ export default function NewPlanModal({ actorId, actorAvatarSeed, onClose, onCrea
                 }}
                 className="fp-input"
               />
+            </div>
+
+            {/* Project */}
+            <div>
+              <label className="fp-label">Project</label>
+              <div className="flex items-center gap-2">
+                <select
+                  value={projectId}
+                  onChange={(e) => setProjectId(e.target.value)}
+                  className="fp-input flex-1 min-w-0 text-[12px]"
+                >
+                  <option value="">No project yet</option>
+                  {projects.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  variant="ghost"
+                  size="md"
+                  icon={<FolderOpen size={13} />}
+                  onClick={chooseFolder}
+                  loading={choosing}
+                >
+                  Choose…
+                </Button>
+              </div>
+              <div className="mt-1.5 text-[11px] text-fp-dim font-mono overflow-hidden text-ellipsis whitespace-nowrap">
+                {selectedProject
+                  ? selectedProject.path
+                  : "Agents run in the project folder. You can choose it later."}
+              </div>
             </div>
 
             {/* Description */}

@@ -72,10 +72,14 @@ interface DropdownItemProps {
   icon?: ReactNode;
   label: string;
   danger?: boolean;
+  /** Second, dimmer line (e.g. a folder path). */
+  description?: string;
+  /** Shows a check mark for the current choice. */
+  checked?: boolean;
   closeMenu?: () => void;
 }
 
-export function DropdownItem({ onClick, icon, label, danger, closeMenu }: DropdownItemProps) {
+export function DropdownItem({ onClick, icon, label, danger, description, checked, closeMenu }: DropdownItemProps) {
   return (
     <button
       type="button"
@@ -95,7 +99,15 @@ export function DropdownItem({ onClick, icon, label, danger, closeMenu }: Dropdo
           {icon}
         </span>
       )}
-      <span className="flex-1">{label}</span>
+      <span className="flex-1 min-w-0">
+        <span className="block">{label}</span>
+        {description && (
+          <span className="block max-w-[260px] overflow-hidden text-ellipsis text-[10.5px] font-mono text-white/34">
+            {description}
+          </span>
+        )}
+      </span>
+      {checked && <span className="shrink-0 text-fp-accent text-[11px]">✓</span>}
     </button>
   );
 }

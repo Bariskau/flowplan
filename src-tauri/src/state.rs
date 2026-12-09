@@ -13,16 +13,42 @@ pub struct Position {
     pub y: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-#[derive(Default)]
 pub struct AppState {
+    /// Folders on disk that plans belong to, like projects in Claude Code.
+    #[serde(default)]
+    pub projects: Vec<Project>,
     #[serde(default)]
     pub plans: Vec<Plan>,
     #[serde(default)]
     pub feedbacks: Vec<Feedback>,
     #[serde(default)]
     pub positions: HashMap<String, HashMap<String, Position>>,
+}
+
+/// The coding agent CLIs FlowPlan can run a card with.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum CliTool {
+    Claude,
+    Codex,
+    Agy,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    /// Absolute folder path. Machine-local: it is never taken from a peer.
+    pub path: String,
+    #[serde(default)]
+    pub created_at: u64,
+    #[serde(default)]
+    pub last_opened_at: u64,
+    #[serde(default)]
+    pub default_cli: Option<CliTool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,6 +67,9 @@ pub struct Plan {
     pub created_at: u64,
     #[serde(default)]
     pub pinned: bool,
+    /// The project the plan belongs to; `None` shows it under "Unassigned".
+    #[serde(default)]
+    pub project_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -61,8 +90,14 @@ pub struct Card {
     pub description: String,
     #[serde(rename = "type")]
     pub card_type: CardType,
+    /// Set only when the card works in a different project than its plan
+    /// (multi-repo plans); `None` means "the plan's project".
     #[serde(default)]
-    pub repo: String,
+    pub project_id: Option<String>,
+    /// Pre-project free-text folder. Read from old files, then migrated into
+    /// `project_id` by `migrate_legacy_repos`; never written back.
+    #[serde(default, rename = "repo", skip_serializing)]
+    pub legacy_repo: String,
     #[serde(default)]
     pub files: Vec<String>,
     #[serde(default)]
@@ -173,6 +208,209 @@ pub fn load_state() -> AppState {
     load_state_from(&state_file())
 }
 
+/// Turns user or agent input into a canonical absolute folder path: trims,
+/// expands `~`, resolves `.`/`..` and symlinks when the folder exists, and
+/// drops trailing slashes. Relative paths are rejected.
+pub fn normalize_project_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let expanded = if trimmed == "~" || trimmed.starts_with("~/") {
+        dirs::home_dir()?.join(trimmed.trim_start_matches('~').trim_start_matches('/'))
+    } else {
+        PathBuf::from(trimmed)
+    };
+    if !expanded.is_absolute() {
+        return None;
+    }
+    let resolved = std::fs::canonicalize(&expanded).unwrap_or(expanded);
+    let text = resolved.to_string_lossy().to_string();
+    let text = text.trim_end_matches('/');
+    Some(if text.is_empty() {
+        "/".to_string()
+    } else {
+        text.to_string()
+    })
+}
+
+fn project_name_for(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| path.to_string())
+}
+
+/// Returns the id of the project at `path`, creating it if needed.
+pub fn find_or_create_project(projects: &mut Vec<Project>, raw_path: &str) -> Option<String> {
+    let path = normalize_project_path(raw_path)?;
+    if let Some(project) = projects.iter().find(|project| project.path == path) {
+        return Some(project.id.clone());
+    }
+    let project = Project {
+        id: gen_id("project"),
+        name: project_name_for(&path),
+        path,
+        created_at: now_millis(),
+        last_opened_at: 0,
+        default_cli: None,
+    };
+    let id = project.id.clone();
+    projects.push(project);
+    Some(id)
+}
+
+/// The project a card should store for `raw_path`: `None` when it is the
+/// plan's own project (or the path is empty), so only real exceptions are kept.
+pub fn card_project_for_path(
+    projects: &mut Vec<Project>,
+    plan_project_id: Option<&str>,
+    raw_path: &str,
+) -> Option<String> {
+    let project_id = find_or_create_project(projects, raw_path)?;
+    (Some(project_id.as_str()) != plan_project_id).then_some(project_id)
+}
+
+pub fn project_path(state: &AppState, project_id: Option<&str>) -> Option<String> {
+    let project_id = project_id?;
+    state
+        .projects
+        .iter()
+        .find(|project| project.id == project_id)
+        .map(|project| project.path.clone())
+}
+
+/// One-time upgrade of pre-project state: every distinct `repo` folder on the
+/// cards becomes a Project, each plan takes its most common folder, and a card
+/// keeps an explicit project only when it differs from its plan's.
+/// Returns whether anything changed.
+pub fn migrate_legacy_repos(state: &mut AppState) -> bool {
+    // Agents sometimes wrote just a folder name ("api"). Resolve those to an
+    // absolute folder with that name seen elsewhere; drop them otherwise
+    // (the pre-migration backup keeps the original text).
+    let absolute: Vec<String> = state
+        .plans
+        .iter()
+        .flat_map(|plan| plan.steps.iter())
+        .filter_map(|card| normalize_project_path(&card.legacy_repo))
+        .chain(state.projects.iter().map(|project| project.path.clone()))
+        .collect();
+    let resolve = |raw: &str| -> String {
+        let raw = raw.trim();
+        if raw.is_empty() || normalize_project_path(raw).is_some() {
+            return raw.to_string();
+        }
+        let name = raw.trim_end_matches('/');
+        absolute
+            .iter()
+            .find(|path| project_name_for(path) == name)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let mut changed = false;
+    for plan_index in 0..state.plans.len() {
+        if state.plans[plan_index]
+            .steps
+            .iter()
+            .any(|card| !card.legacy_repo.trim().is_empty())
+        {
+            changed = true;
+        }
+        let repos: Vec<String> = state.plans[plan_index]
+            .steps
+            .iter()
+            .map(|card| resolve(&card.legacy_repo))
+            .collect();
+        if repos.iter().all(|repo| repo.is_empty()) {
+            for card in &mut state.plans[plan_index].steps {
+                card.legacy_repo.clear();
+            }
+            continue;
+        }
+
+        let mut counts: Vec<(String, usize)> = Vec::new();
+        for repo in repos.iter().filter(|repo| !repo.is_empty()) {
+            let key = normalize_project_path(repo).unwrap_or_else(|| repo.clone());
+            match counts.iter_mut().find(|(path, _)| *path == key) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((key, 1)),
+            }
+        }
+        // Most common folder wins; ties go to the one seen first.
+        let mut plan_project = None;
+        let mut best = 0;
+        for (path, count) in &counts {
+            if *count > best {
+                best = *count;
+                plan_project = Some(path.clone());
+            }
+        }
+        let plan_project_id = match (&state.plans[plan_index].project_id, plan_project) {
+            (Some(existing), _) => Some(existing.clone()),
+            (None, Some(path)) => find_or_create_project(&mut state.projects, &path),
+            (None, None) => None,
+        };
+        state.plans[plan_index].project_id = plan_project_id.clone();
+
+        for (card_index, repo) in repos.iter().enumerate() {
+            let card_project = if repo.is_empty() {
+                None
+            } else {
+                card_project_for_path(&mut state.projects, plan_project_id.as_deref(), repo)
+            };
+            let card = &mut state.plans[plan_index].steps[card_index];
+            if card.project_id.is_none() {
+                card.project_id = card_project;
+            }
+            card.legacy_repo.clear();
+        }
+    }
+    changed
+}
+
+/// Validates a project the UI picked for a card. Empty or equal to the plan's
+/// project means "the plan's project" and is stored as `None`.
+pub fn card_project_choice(
+    projects: &[Project],
+    plan_project_id: Option<&str>,
+    requested: Option<String>,
+) -> Result<Option<String>, String> {
+    let Some(requested) = requested.filter(|id| !id.is_empty()) else {
+        return Ok(None);
+    };
+    if Some(requested.as_str()) == plan_project_id {
+        return Ok(None);
+    }
+    if !projects.iter().any(|project| project.id == requested) {
+        return Err("Project not found".to_string());
+    }
+    Ok(Some(requested))
+}
+
+/// Makes a plan that came from elsewhere (an imported file or a peer) safe to
+/// store: project ids are machine-local, so unknown ones are dropped, legacy
+/// `repo` folders are mapped onto local projects, and the plan is put in
+/// `project_id` (or left unassigned).
+pub fn adopt_foreign_plan(state: &mut AppState, plan: &mut Plan, project_id: Option<String>) {
+    let known = |state: &AppState, id: &Option<String>| {
+        id.as_deref()
+            .is_some_and(|id| state.projects.iter().any(|project| project.id == id))
+    };
+    plan.project_id =
+        project_id.filter(|id| state.projects.iter().any(|project| &project.id == id));
+    let plan_project_id = plan.project_id.clone();
+    for card in &mut plan.steps {
+        let legacy = std::mem::take(&mut card.legacy_repo);
+        if !legacy.trim().is_empty() {
+            card.project_id =
+                card_project_for_path(&mut state.projects, plan_project_id.as_deref(), &legacy);
+        } else if !known(state, &card.project_id) || card.project_id == plan_project_id {
+            card.project_id = None;
+        }
+    }
+}
+
 fn load_state_from(path: &std::path::Path) -> AppState {
     let data = match std::fs::read_to_string(path) {
         Ok(data) => data,
@@ -182,8 +420,19 @@ fn load_state_from(path: &std::path::Path) -> AppState {
             return AppState::default();
         }
     };
-    match serde_json::from_str(&data) {
-        Ok(state) => state,
+    match serde_json::from_str::<AppState>(&data) {
+        Ok(mut state) => {
+            if migrate_legacy_repos(&mut state) {
+                // Older FlowPlan versions only understand `repo`; keep the
+                // original file so going back to one loses nothing.
+                let backup = path.with_extension("json.pre-projects");
+                if !backup.exists() {
+                    let _ = std::fs::copy(path, &backup);
+                }
+                save_state_to(&state, path);
+            }
+            state
+        }
         Err(error) => {
             quarantine_corrupt_file(path, &error.to_string());
             AppState::default()
@@ -528,7 +777,7 @@ fn are_cards_equal(before: &Card, after: &Card) -> bool {
     before.title == after.title
         && before.description == after.description
         && before.card_type == after.card_type
-        && before.repo == after.repo
+        && before.project_id == after.project_id
         && before.order == after.order
         && are_string_vectors_equal(&before.files, &after.files)
         && are_string_vectors_equal(&before.dependencies, &after.dependencies)
@@ -585,8 +834,8 @@ fn collect_changed_fields(before: &Card, after: &Card) -> Vec<String> {
     if before.card_type != after.card_type {
         fields.push("type".to_string());
     }
-    if before.repo != after.repo {
-        fields.push("repo".to_string());
+    if before.project_id != after.project_id {
+        fields.push("project".to_string());
     }
     if before.order != after.order {
         fields.push("order".to_string());
@@ -864,7 +1113,8 @@ mod tests {
             title: id.to_string(),
             description: String::new(),
             card_type: CardType::Edit,
-            repo: String::new(),
+            project_id: None,
+            legacy_repo: String::new(),
             files: Vec::new(),
             dependencies: dependencies.iter().map(|d| d.to_string()).collect(),
             file_changes: HashMap::new(),
@@ -975,6 +1225,7 @@ mod tests {
             steps: vec![card("keep", &[])],
             created_at: 0,
             pinned: false,
+            project_id: None,
         });
         for (id, card_id) in [("f1", "keep"), ("f2", "gone")] {
             state.feedbacks.push(Feedback {
@@ -993,5 +1244,95 @@ mod tests {
         prune_orphan_feedback(&mut state);
         assert_eq!(state.feedbacks.len(), 1);
         assert_eq!(state.feedbacks[0].id, "f1");
+    }
+
+    #[test]
+    fn legacy_repos_become_projects() {
+        let dir = temp_dir("migrate");
+        let api = dir.join("api");
+        let web = dir.join("web");
+        std::fs::create_dir_all(&api).unwrap();
+        std::fs::create_dir_all(&web).unwrap();
+        let path = dir.join("state.json");
+        let json = serde_json::json!({
+            "plans": [{
+                "id": "plan-1",
+                "steps": [
+                    {"id": "a", "type": "edit", "repo": api.to_string_lossy()},
+                    {"id": "b", "type": "edit", "repo": format!("{}/", api.to_string_lossy())},
+                    {"id": "c", "type": "edit", "repo": web.to_string_lossy()},
+                    {"id": "d", "type": "edit", "repo": ""},
+                    {"id": "f", "type": "edit", "repo": "web"},
+                    {"id": "g", "type": "edit", "repo": "unknown-folder"}
+                ]
+            }, {
+                "id": "plan-2",
+                "steps": [{"id": "e", "type": "edit"}]
+            }]
+        });
+        std::fs::write(&path, json.to_string()).unwrap();
+
+        let state = load_state_from(&path);
+        assert_eq!(
+            state.projects.len(),
+            2,
+            "trailing slash must not create a duplicate"
+        );
+        let api_id = state
+            .projects
+            .iter()
+            .find(|p| p.name == "api")
+            .unwrap()
+            .id
+            .clone();
+        let web_id = state
+            .projects
+            .iter()
+            .find(|p| p.name == "web")
+            .unwrap()
+            .id
+            .clone();
+        let plan = &state.plans[0];
+        assert_eq!(plan.project_id.as_deref(), Some(api_id.as_str()));
+        assert_eq!(plan.steps[0].project_id, None);
+        assert_eq!(plan.steps[1].project_id, None);
+        assert_eq!(plan.steps[2].project_id.as_deref(), Some(web_id.as_str()));
+        assert_eq!(plan.steps[3].project_id, None);
+        assert_eq!(
+            plan.steps[4].project_id.as_deref(),
+            Some(web_id.as_str()),
+            "bare name resolves"
+        );
+        assert_eq!(
+            plan.steps[5].project_id, None,
+            "unresolvable name is dropped"
+        );
+        assert_eq!(
+            state.plans[1].project_id, None,
+            "plans without folders stay unassigned"
+        );
+
+        // The migration was saved and the legacy field is gone from disk,
+        // with the original kept next to it.
+        assert!(dir.join("state.json.pre-projects").exists());
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("\"repo\""));
+        assert_eq!(load_state_from(&path).projects.len(), 2);
+    }
+
+    #[test]
+    fn project_paths_are_normalized() {
+        assert_eq!(normalize_project_path(""), None);
+        assert_eq!(normalize_project_path("relative/dir"), None);
+        assert_eq!(
+            normalize_project_path("/nonexistent/x/"),
+            Some("/nonexistent/x".to_string())
+        );
+        let home = dirs::home_dir().unwrap();
+        let home = std::fs::canonicalize(&home).unwrap_or(home);
+        assert_eq!(
+            normalize_project_path("~"),
+            Some(home.to_string_lossy().to_string())
+        );
     }
 }

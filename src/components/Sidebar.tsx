@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from "react";
-import type { CollabSession, CollabTransportState, Plan } from "../types";
+import type { CollabSession, CollabTransportState, Plan, Project, ProjectHealth } from "../types";
 import IconButton from "./ui/IconButton";
 import Button from "./ui/Button";
 import DropdownMenu, { DropdownItem } from "./ui/DropdownMenu";
@@ -24,16 +24,31 @@ import {
   Pulse,
   WarningCircle,
   ArrowsClockwise,
+  CaretRight,
+  Folder,
+  FolderOpen,
+  FolderDashed,
+  ArrowSquareOut,
+  LinkSimple,
+  PencilSimple,
 } from "@phosphor-icons/react";
 
 interface SidebarProps {
   plans: Plan[];
+  projects: Project[];
+  projectHealth: Record<string, ProjectHealth>;
   activeId: string | null;
   onSelect: (planId: string) => void;
+  onOpenProject: () => void;
+  onRenameProject: (projectId: string, name: string) => void;
+  onRelinkProject: (projectId: string) => void;
+  onRemoveProject: (projectId: string) => void;
+  onRevealProject: (projectId: string) => void;
   onDelete: (planId: string) => void;
   onTogglePin: (planId: string) => void;
   onImport: () => void;
-  onNewPlan: () => void;
+  /** `projectId` undefined = the active plan's project. */
+  onNewPlan: (projectId?: string | null) => void;
   onOpenSettings: () => void;
   connected: boolean;
   onConnectPlan: () => void;
@@ -94,21 +109,169 @@ function formatDate(ts: number): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
-function getTimeGroup(ts: number): string {
-  const now = Date.now();
-  const diff = now - ts;
-  const day = 86400000;
-  if (diff < day * 7) return "Recent";
-  if (diff < day * 30) return "Last 30 days";
-  if (diff < day * 365) return "Older";
-  return "Last year";
+const COLLAPSED_PROJECTS_KEY = "flowplan.sidebar.collapsedProjects";
+
+function loadCollapsedProjects(): Set<string> {
+  try {
+    const raw = localStorage.getItem(COLLAPSED_PROJECTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+type PlanGroup =
+  | { kind: "pinned"; key: string; label: string; plans: Plan[] }
+  | { kind: "project"; key: string; project: Project; plans: Plan[] }
+  | { kind: "unassigned"; key: string; label: string; plans: Plan[] }
+  | { kind: "results"; key: string; label: string; plans: Plan[] };
+
+const byNewest = (a: Plan, b: Plan) => (b.createdAt || 0) - (a.createdAt || 0);
+
+/* ---- Project section header ---- */
+function ProjectHeader({
+  project,
+  planCount,
+  collapsed,
+  missing,
+  onToggle,
+  onNewPlan,
+  onRename,
+  onRelink,
+  onRemove,
+  onReveal,
+}: {
+  project: Project;
+  planCount: number;
+  collapsed: boolean;
+  missing: boolean;
+  onToggle: () => void;
+  onNewPlan: () => void;
+  onRename: (name: string) => void;
+  onRelink: () => void;
+  onRemove: () => void;
+  onReveal: () => void;
+}) {
+  const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState(project.name);
+
+  const commitRename = () => {
+    setRenaming(false);
+    const next = draft.trim();
+    if (next && next !== project.name) onRename(next);
+  };
+
+  return (
+    <div className="group/project flex items-center gap-1 pl-2 pr-1 pt-3 pb-1">
+      <button
+        type="button"
+        onClick={onToggle}
+        title={missing ? `Folder not found: ${project.path}` : project.path}
+        aria-expanded={!collapsed}
+        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-transparent border-none px-1 py-1 text-left cursor-pointer hover:bg-white/[0.03]"
+      >
+        <CaretRight
+          size={10}
+          weight="bold"
+          className={`shrink-0 text-white/30 transition-transform duration-150 ${collapsed ? "" : "rotate-90"}`}
+        />
+        {missing ? (
+          <WarningCircle size={13} weight="fill" className="shrink-0 text-fp-danger" />
+        ) : collapsed ? (
+          <Folder size={13} className="shrink-0 text-white/40" />
+        ) : (
+          <FolderOpen size={13} className="shrink-0 text-white/40" />
+        )}
+        {renaming ? (
+          <input
+            autoFocus
+            value={draft}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commitRename}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commitRename();
+              if (e.key === "Escape") {
+                setDraft(project.name);
+                setRenaming(false);
+              }
+            }}
+            className="min-w-0 flex-1 rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-[12px] text-white outline-none"
+          />
+        ) : (
+          <span
+            className={`min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[12px] font-medium ${
+              missing ? "text-fp-danger/90" : "text-white/60"
+            }`}
+          >
+            {project.name}
+          </span>
+        )}
+        {!renaming && <span className="shrink-0 text-[10px] text-white/22">{planCount}</span>}
+      </button>
+
+      <div className="flex shrink-0 items-center opacity-0 transition-opacity duration-150 group-hover/project:opacity-100 focus-within:opacity-100">
+        <IconButton
+          variant="ghost"
+          size="sm"
+          icon={<Plus size={12} />}
+          label={`New plan in ${project.name}`}
+          onClick={onNewPlan}
+        />
+        <DropdownMenu
+          align="right"
+          trigger={<IconButton variant="ghost" size="sm" icon={<DotsThreeVertical size={13} />} label="Project options" />}
+        >
+          {missing ? (
+            <DropdownItem
+              onClick={onRelink}
+              icon={<LinkSimple size={14} />}
+              label="Relink folder…"
+              description={`Not found: ${project.path}`}
+            />
+          ) : (
+            <DropdownItem
+              onClick={onReveal}
+              icon={<ArrowSquareOut size={14} />}
+              label="Reveal in Finder"
+              description={project.path}
+            />
+          )}
+          <DropdownItem
+            onClick={() => {
+              setDraft(project.name);
+              setRenaming(true);
+            }}
+            icon={<PencilSimple size={14} />}
+            label="Rename"
+          />
+          {!missing && <DropdownItem onClick={onRelink} icon={<LinkSimple size={14} />} label="Change folder…" />}
+          <DropdownItem
+            onClick={onRemove}
+            icon={<Trash size={14} />}
+            label="Remove from FlowPlan"
+            description="Plans stay, files are not touched"
+            danger
+          />
+        </DropdownMenu>
+      </div>
+    </div>
+  );
 }
 
 /* ---- Sidebar Component ---- */
 function Sidebar({
   plans,
+  projects,
+  projectHealth,
   activeId,
   onSelect,
+  onOpenProject,
+  onRenameProject,
+  onRelinkProject,
+  onRemoveProject,
+  onRevealProject,
   onDelete,
   onTogglePin,
   onImport,
@@ -123,6 +286,19 @@ function Sidebar({
   collabStatusByPlan = {},
 }: SidebarProps) {
   const [search, setSearch] = useState("");
+  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(loadCollapsedProjects);
+
+  const toggleProject = (projectId: string) => {
+    setCollapsedProjects((prev) => {
+      const next = new Set(prev);
+      if (next.has(projectId)) next.delete(projectId);
+      else next.add(projectId);
+      try {
+        localStorage.setItem(COLLAPSED_PROJECTS_KEY, JSON.stringify([...next]));
+      } catch {}
+      return next;
+    });
+  };
   const [copiedInvite, setCopiedInvite] = useState(false);
 
   const copyInvite = async () => {
@@ -134,35 +310,52 @@ function Sidebar({
     } catch {}
   };
 
-  /* Filter & group plans */
-  const filtered = useMemo(() => {
+  /* Group plans: pinned, then one section per project, then unassigned. */
+  const grouped = useMemo<PlanGroup[]>(() => {
     const q = search.toLowerCase().trim();
-    const list = q ? plans.filter((p) => p.title.toLowerCase().includes(q)) : plans;
-    // Pinned first, then by createdAt desc
-    return [...list].sort((a, b) => {
-      if (a.pinned && !b.pinned) return -1;
-      if (!a.pinned && b.pinned) return 1;
-      return (b.createdAt || 0) - (a.createdAt || 0);
-    });
-  }, [plans, search]);
-
-  const grouped = useMemo(() => {
-    const groups: { label: string; plans: Plan[] }[] = [];
-    const map = new Map<string, Plan[]>();
-    // Pinned separate
-    const pinned = filtered.filter((p) => p.pinned);
-    const rest = filtered.filter((p) => !p.pinned);
-    if (pinned.length) groups.push({ label: "Pinned", plans: pinned });
-    for (const p of rest) {
-      const g = getTimeGroup(p.createdAt || 0);
-      if (!map.has(g)) map.set(g, []);
-      map.get(g)!.push(p);
+    const projectById = new Map(projects.map((project) => [project.id, project]));
+    if (q) {
+      const results = plans
+        .filter((p) => {
+          const projectName = p.projectId ? projectById.get(p.projectId)?.name ?? "" : "";
+          return p.title.toLowerCase().includes(q) || projectName.toLowerCase().includes(q);
+        })
+        .sort(byNewest);
+      return [{ kind: "results", key: "results", label: results.length ? "Results" : "No matching plans", plans: results }];
     }
-    for (const [label, plans] of map) {
-      groups.push({ label, plans });
+
+    const groups: PlanGroup[] = [];
+    const pinned = plans.filter((p) => p.pinned).sort(byNewest);
+    if (pinned.length) groups.push({ kind: "pinned", key: "pinned", label: "Pinned", plans: pinned });
+
+    const rest = plans.filter((p) => !p.pinned);
+    const byProject = new Map<string, Plan[]>();
+    const unassigned: Plan[] = [];
+    for (const p of rest) {
+      if (p.projectId && projectById.has(p.projectId)) {
+        const list = byProject.get(p.projectId) ?? [];
+        list.push(p);
+        byProject.set(p.projectId, list);
+      } else {
+        unassigned.push(p);
+      }
+    }
+    // Most recently used project first: opened, or got a new plan.
+    const activity = (project: Project) =>
+      Math.max(project.lastOpenedAt || 0, ...plans.filter((p) => p.projectId === project.id).map((p) => p.createdAt || 0), project.createdAt || 0);
+    for (const project of [...projects].sort((a, b) => activity(b) - activity(a))) {
+      groups.push({
+        kind: "project",
+        key: project.id,
+        project,
+        plans: (byProject.get(project.id) ?? []).sort(byNewest),
+      });
+    }
+    if (unassigned.length) {
+      groups.push({ kind: "unassigned", key: "unassigned", label: "No project", plans: unassigned.sort(byNewest) });
     }
     return groups;
-  }, [filtered]);
+  }, [plans, projects, search]);
 
   const signalMeta = useMemo(() => {
     switch (collabTransportState?.signal) {
@@ -307,6 +500,7 @@ function Sidebar({
             trigger={<IconButton variant="ghost" size="sm" icon={<Plus size={14} />} label="Add plan" />}
           >
             <DropdownItem onClick={() => onNewPlan()} icon={<Plus size={14} />} label="New Plan" />
+            <DropdownItem onClick={onOpenProject} icon={<FolderOpen size={14} />} label="Open Project…" />
             <DropdownItem onClick={() => onImport()} icon={<DownloadSimple size={14} />} label="Import JSON" />
           </DropdownMenu>
           <IconButton
@@ -346,16 +540,63 @@ function Sidebar({
           </div>
         )}
 
-        {grouped.map((group) => (
-          <div key={group.label}>
-            <div className="px-3 pt-4 pb-1 text-[11px] font-medium text-white/25 tracking-wide">{group.label}</div>
-            <div className="flex flex-col gap-1">
-              {group.plans.map((p) => (
-                <PlanItem key={p.id} p={p} />
-              ))}
-            </div>
+        {plans.length === 0 && projects.length === 0 && connected && (
+          <div className="px-3">
+            <Button variant="ghost" size="sm" icon={<FolderOpen size={13} />} onClick={onOpenProject} className="w-full">
+              Open project folder
+            </Button>
           </div>
-        ))}
+        )}
+
+        {grouped.map((group) => {
+          if (group.kind === "project") {
+            const collapsed = collapsedProjects.has(group.project.id);
+            return (
+              <div key={group.key}>
+                <ProjectHeader
+                  project={group.project}
+                  planCount={group.plans.length}
+                  collapsed={collapsed}
+                  missing={projectHealth[group.project.id]?.exists === false}
+                  onToggle={() => toggleProject(group.project.id)}
+                  onNewPlan={() => onNewPlan(group.project.id)}
+                  onRename={(name) => onRenameProject(group.project.id, name)}
+                  onRelink={() => onRelinkProject(group.project.id)}
+                  onRemove={() => onRemoveProject(group.project.id)}
+                  onReveal={() => onRevealProject(group.project.id)}
+                />
+                {!collapsed && (
+                  <div className="flex flex-col gap-1 pl-3">
+                    {group.plans.length === 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => onNewPlan(group.project.id)}
+                        className="mx-2 rounded-lg border border-dashed border-white/[0.08] bg-transparent px-3 py-2 text-left text-[11px] text-white/30 cursor-pointer hover:text-white/55 hover:border-white/15"
+                      >
+                        No plans yet · New plan
+                      </button>
+                    ) : (
+                      group.plans.map((p) => <PlanItem key={p.id} p={p} />)
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          }
+          return (
+            <div key={group.key}>
+              <div className="flex items-center gap-1.5 px-3 pt-4 pb-1 text-[11px] font-medium text-white/25 tracking-wide">
+                {group.kind === "unassigned" && <FolderDashed size={12} className="shrink-0" />}
+                {group.label}
+              </div>
+              <div className="flex flex-col gap-1">
+                {group.plans.map((p) => (
+                  <PlanItem key={p.id} p={p} />
+                ))}
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       <div className="shrink-0 border-t border-white/[0.06] px-3 pb-3 pt-3">

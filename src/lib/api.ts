@@ -1,8 +1,11 @@
 import type {
   AppState,
+  CliTool,
   Feedback,
   Plan,
   PlanHistory,
+  Project,
+  ProjectHealth,
 } from "../types";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -191,9 +194,10 @@ export async function importPlan(
   base = LOCAL_API_BASE,
   actorId?: string,
   actorAvatarSeed?: string,
+  projectId?: string | null,
 ): Promise<{ id: string; title: string }> {
   if (shouldInvokeLocally(base)) {
-    return invoke<{ id: string; title: string }>("import_plan", { plan, actorId, actorAvatarSeed });
+    return invoke<{ id: string; title: string }>("import_plan", { plan, projectId, actorId, actorAvatarSeed });
   }
   const r = await fetch(`${base}/plans/import`, {
     method: "POST",
@@ -211,14 +215,15 @@ export async function createPlan(
   base = LOCAL_API_BASE,
   actorId?: string,
   actorAvatarSeed?: string,
+  projectId?: string | null,
 ): Promise<{ id: string }> {
   if (shouldInvokeLocally(base)) {
-    return invoke<{ id: string }>("create_plan", { title, icon, description, actorId, actorAvatarSeed });
+    return invoke<{ id: string }>("create_plan", { title, icon, description, projectId, actorId, actorAvatarSeed });
   }
   const r = await fetch(`${base}/plans/create`, {
     method: "POST",
     headers: mutationHeaders("rest", undefined, actorId, actorAvatarSeed),
-    body: JSON.stringify({ title, icon, description }),
+    body: JSON.stringify({ title, icon, description, projectId }),
   });
   if (!r.ok) throw new Error("create plan failed");
   return r.json();
@@ -231,7 +236,7 @@ export async function addCard(
     title: string;
     description: string;
     type: string;
-    repo: string;
+    projectId?: string | null;
     files: string[];
     dependencies: string[];
     fileChanges?: Record<string, any>;
@@ -309,4 +314,61 @@ export async function applyPeerSnapshot(
   if (isTauriRuntime()) {
     await invoke("apply_peer_snapshot", { expectedPlanId, plan, positions, feedbacks, actorId, actorAvatarSeed, recordHistory });
   }
+}
+
+/* ---- Projects (desktop only: folders are local to this machine) ---- */
+
+function requireDesktop(action: string): never {
+  throw new Error(`${action} needs the FlowPlan desktop app.`);
+}
+
+/** Opens the native folder picker; resolves to null when cancelled. */
+export async function pickProjectFolder(title?: string, startDir?: string): Promise<string | null> {
+  if (!isTauriRuntime()) requireDesktop("Choosing a folder");
+  return invoke<string | null>("pick_project_folder", { title, startDir });
+}
+
+export async function addProject(path: string): Promise<Project> {
+  if (!isTauriRuntime()) requireDesktop("Adding a project");
+  return invoke<Project>("add_project", { path });
+}
+
+export async function renameProject(projectId: string, name: string): Promise<void> {
+  if (!isTauriRuntime()) requireDesktop("Renaming a project");
+  await invoke("rename_project", { projectId, name });
+}
+
+export async function relinkProject(projectId: string, path: string): Promise<Project> {
+  if (!isTauriRuntime()) requireDesktop("Relinking a project");
+  return invoke<Project>("relink_project", { projectId, path });
+}
+
+export async function removeProject(projectId: string): Promise<void> {
+  if (!isTauriRuntime()) requireDesktop("Removing a project");
+  await invoke("remove_project", { projectId });
+}
+
+export async function setProjectDefaultCli(projectId: string, cli: CliTool | null): Promise<void> {
+  if (!isTauriRuntime()) requireDesktop("Changing the default agent");
+  await invoke("set_project_default_cli", { projectId, cli });
+}
+
+export async function touchProject(projectId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("touch_project", { projectId });
+}
+
+export async function setPlanProject(planId: string, projectId: string | null): Promise<void> {
+  if (!isTauriRuntime()) requireDesktop("Moving a plan");
+  await invoke("set_plan_project", { planId, projectId });
+}
+
+export async function checkProjects(): Promise<Record<string, ProjectHealth>> {
+  if (!isTauriRuntime()) return {};
+  return invoke<Record<string, ProjectHealth>>("check_projects");
+}
+
+export async function revealProject(projectId: string): Promise<void> {
+  if (!isTauriRuntime()) requireDesktop("Opening a folder");
+  await invoke("reveal_project", { projectId });
 }

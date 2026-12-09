@@ -49,7 +49,7 @@ function areCardsEqual(prev: Card, current: Card) {
     prev.title === current.title &&
     prev.type === current.type &&
     prev.description === current.description &&
-    prev.repo === current.repo &&
+    (prev.projectId ?? null) === (current.projectId ?? null) &&
     (prev.order ?? 0) === (current.order ?? 0) &&
     areStringArraysEqual(prev.files, current.files) &&
     areStringArraysEqual(prev.dependencies, current.dependencies) &&

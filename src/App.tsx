@@ -9,6 +9,8 @@ import type {
   CollabSession,
   CollabTransportState,
   ConnectPlanDraft,
+  Project,
+  ProjectHealth,
 } from "./types";
 import * as api from "./lib/api";
 import { X } from "@phosphor-icons/react";
@@ -134,6 +136,18 @@ function cloneValue<T>(value: T): T {
   return structuredClone(value);
 }
 
+/** Collab snapshots carry no project folders (they are machine-local), so a
+ *  shared plan keeps this machine's project assignment. */
+function withLocalProjects(shared: Plan, local: Plan | undefined): Plan {
+  if (!local) return { ...shared, projectId: null };
+  const localCards = new Map(local.steps.map((card) => [card.id, card.projectId ?? null]));
+  return {
+    ...shared,
+    projectId: local.projectId ?? null,
+    steps: shared.steps.map((card) => ({ ...card, projectId: localCards.get(card.id) ?? null })),
+  };
+}
+
 
 function normalizePlan(plan: Plan | null) {
   if (!plan) return null;
@@ -144,12 +158,13 @@ function normalizePlan(plan: Plan | null) {
     description: plan.description,
     createdAt: plan.createdAt,
     pinned: !!plan.pinned,
+    projectId: plan.projectId ?? null,
     steps: plan.steps.map((card) => ({
       id: card.id,
       title: card.title,
       description: card.description,
       type: card.type,
-      repo: card.repo,
+      projectId: card.projectId ?? null,
       files: [...card.files],
       dependencies: [...card.dependencies],
       order: card.order ?? 0,
@@ -225,7 +240,7 @@ function cardToAddPayload(card: Card) {
     title: card.title,
     description: card.description,
     type: card.type,
-    repo: card.repo,
+    projectId: card.projectId ?? null,
     files: card.files,
     dependencies: card.dependencies,
     fileChanges: card.fileChanges ?? {},
@@ -299,6 +314,9 @@ function keepLastUndoActions(actions: UiUndoAction[], nextAction: UiUndoAction) 
 
 export default function App() {
   const [plans, setPlans] = useState<Plan[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectHealth, setProjectHealth] = useState<Record<string, ProjectHealth>>({});
+  const [newPlanProjectId, setNewPlanProjectId] = useState<string | null>(null);
   const [feedbacks, setFeedbacks] = useState<Feedback[]>([]);
   const [positions, setPositions] = useState<Record<string, Record<string, { x: number; y: number }>>>({});
   const [profile, setProfile] = useState<CollabProfile>(() => loadStoredProfile());
@@ -741,10 +759,13 @@ export default function App() {
           .filter((snapshot): snapshot is SharedPlanSnapshot => !!snapshot);
         const snapshotPlanIds = new Set(remoteSnapshots.map((snapshot) => snapshot.plan.id));
         const collabCardIds = new Set(remoteSnapshots.flatMap((snapshot) => snapshot.plan.steps.map((card) => card.id)));
+        const localPlansById = new Map(s.plans.map((candidate) => [candidate.id, candidate]));
         const nextPlans = [
           ...s.plans.filter((candidate) => !snapshotPlanIds.has(candidate.id)),
-          ...remoteSnapshots.map((snapshot) => snapshot.plan),
+          ...remoteSnapshots.map((snapshot) => withLocalProjects(snapshot.plan, localPlansById.get(snapshot.plan.id))),
         ];
+        const nextProjects = s.projects ?? [];
+        setProjects((prev) => (JSON.stringify(prev) === JSON.stringify(nextProjects) ? prev : nextProjects));
         const nextPositions = {
           ...s.positions,
           ...Object.fromEntries(remoteSnapshots.map((snapshot) => [snapshot.plan.id, snapshot.positions])),
@@ -1450,7 +1471,9 @@ export default function App() {
         const text = await file.text();
         const data = JSON.parse(text);
         if (!data.title || !Array.isArray(data.steps)) throw new Error("invalid");
-        const result = await api.importPlan(data, undefined, currentActorId, currentActorAvatarSeed);
+        const currentProjectId =
+          plansRef.current.find((candidate) => candidate.id === activePlanIdRef.current)?.projectId ?? null;
+        const result = await api.importPlan(data, undefined, currentActorId, currentActorAvatarSeed, currentProjectId);
         if (!activePlanIdRef.current) setActivePlanId(result.id);
         showToast("Imported", data.title);
       } catch {
@@ -1532,7 +1555,146 @@ export default function App() {
     api.togglePin(id, apiBaseForPlan(id), sessionIdForPlan(id)).catch(() => {});
   }, [apiBaseForPlan, sessionIdForPlan]);
 
-  const handleNewPlan = useCallback(() => setNewPlanModal(true), []);
+  const handleNewPlan = useCallback((projectId?: string | null) => {
+    setNewPlanProjectId(
+      projectId !== undefined
+        ? projectId
+        : plansRef.current.find((candidate) => candidate.id === activePlanIdRef.current)?.projectId ?? null,
+    );
+    setNewPlanModal(true);
+  }, []);
+
+  const refreshProjectHealth = useCallback(async () => {
+    try {
+      const next = await api.checkProjects();
+      setProjectHealth((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    } catch {}
+  }, []);
+
+  // Folders can be moved or deleted while the app runs: re-check whenever
+  // the project list changes and when the window regains focus.
+  useEffect(() => {
+    void refreshProjectHealth();
+  }, [projects, refreshProjectHealth]);
+  useEffect(() => {
+    const onFocus = () => void refreshProjectHealth();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refreshProjectHealth]);
+
+  const runProjectAction = useCallback(
+    async (label: string, action: () => Promise<unknown>) => {
+      try {
+        await action();
+        const s = await api.fetchState();
+        setProjects(s.projects ?? []);
+        setPlans((prev) =>
+          prev.map((candidate) => {
+            const fresh = s.plans.find((p) => p.id === candidate.id);
+            return fresh ? withLocalProjects(candidate, fresh) : candidate;
+          }),
+        );
+        void refreshProjectHealth();
+        return true;
+      } catch (error) {
+        showToast(label, error instanceof Error ? error.message : String(error), true);
+        return false;
+      }
+    },
+    [refreshProjectHealth, showToast],
+  );
+
+  /** Asks for a folder and returns its project id, or null if cancelled. */
+  const chooseProjectFolder = useCallback(
+    async (title?: string, startDir?: string): Promise<string | null> => {
+      try {
+        const path = await api.pickProjectFolder(title, startDir);
+        if (!path) return null;
+        const project = await api.addProject(path);
+        setProjects((prev) => (prev.some((p) => p.id === project.id) ? prev : [...prev, project]));
+        return project.id;
+      } catch (error) {
+        showToast("Could not open folder", error instanceof Error ? error.message : String(error), true);
+        return null;
+      }
+    },
+    [showToast],
+  );
+
+  const handleOpenProject = useCallback(async () => {
+    const projectId = await chooseProjectFolder("Open project folder");
+    if (!projectId) return;
+    void refreshProjectHealth();
+    const existing = plansRef.current.find((candidate) => candidate.projectId === projectId);
+    if (existing) {
+      setActivePlanId(existing.id);
+    } else {
+      handleNewPlan(projectId);
+    }
+  }, [chooseProjectFolder, handleNewPlan, refreshProjectHealth]);
+
+  const handleMovePlanToProject = useCallback(
+    async (planId: string, projectId: string | null) => {
+      const ok = await runProjectAction("Could not move plan", () => api.setPlanProject(planId, projectId));
+      if (ok) {
+        const name = projectId ? projects.find((p) => p.id === projectId)?.name ?? "project" : "Unassigned";
+        showToast("Plan moved", name);
+      }
+    },
+    [projects, runProjectAction, showToast],
+  );
+
+  const handleMovePlanToNewFolder = useCallback(
+    async (planId: string) => {
+      const projectId = await chooseProjectFolder("Choose the plan's project folder");
+      if (projectId) await handleMovePlanToProject(planId, projectId);
+    },
+    [chooseProjectFolder, handleMovePlanToProject],
+  );
+
+  const handleRelinkProject = useCallback(
+    async (projectId: string) => {
+      const project = projects.find((candidate) => candidate.id === projectId);
+      const parent = project?.path.split("/").slice(0, -1).join("/") || undefined;
+      const path = await api.pickProjectFolder(`Find the folder for “${project?.name ?? "project"}”`, parent).catch(() => null);
+      if (!path) return;
+      const ok = await runProjectAction("Could not relink folder", () => api.relinkProject(projectId, path));
+      if (ok) showToast("Folder relinked", path);
+    },
+    [projects, runProjectAction, showToast],
+  );
+
+  const handleRenameProject = useCallback(
+    (projectId: string, name: string) => runProjectAction("Could not rename project", () => api.renameProject(projectId, name)),
+    [runProjectAction],
+  );
+
+  const handleRemoveProject = useCallback(
+    async (projectId: string) => {
+      const project = projects.find((candidate) => candidate.id === projectId);
+      const ok = await runProjectAction("Could not remove project", () => api.removeProject(projectId));
+      if (ok) showToast("Project removed", `${project?.name ?? "Its"} plans are now unassigned. No files were touched.`);
+    },
+    [projects, runProjectAction, showToast],
+  );
+
+  const handleRevealProject = useCallback(
+    (projectId: string) => {
+      api.revealProject(projectId).catch((error) => showToast("Could not open folder", String(error), true));
+    },
+    [showToast],
+  );
+
+  // Remember which project is in use, so the sidebar lists it first.
+  const activeProjectId = plans.find((candidate) => candidate.id === activePlanId)?.projectId ?? null;
+  useEffect(() => {
+    if (activeProjectId) void api.touchProject(activeProjectId).catch(() => {});
+  }, [activeProjectId]);
+
+  const projectNames = useMemo(
+    () => Object.fromEntries(projects.map((project) => [project.id, project.name])),
+    [projects],
+  );
   const handleNewCard = useCallback(() => setNewCardModal(true), []);
   const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
   const handleOpenConnectModal = useCallback(() => {
@@ -2101,6 +2263,7 @@ export default function App() {
               readOnlyLabel={canvasReadOnlyLabel}
               onFrameChange={setCanvasFrame}
               onViewportChange={setCanvasViewport}
+              projectNames={projectNames}
             />
             </div>
           </div>
@@ -2115,8 +2278,15 @@ export default function App() {
       >
         <Sidebar
           plans={plans}
+          projects={projects}
+          projectHealth={projectHealth}
           activeId={activePlanId}
           onSelect={setActivePlanId}
+          onOpenProject={handleOpenProject}
+          onRenameProject={handleRenameProject}
+          onRelinkProject={handleRelinkProject}
+          onRemoveProject={handleRemoveProject}
+          onRevealProject={handleRevealProject}
           onDelete={handleDeletePlan}
           onTogglePin={handleTogglePin}
           onImport={importPlan}
@@ -2152,6 +2322,12 @@ export default function App() {
             redoDisabledReason={redoDisabledReason}
             planTitle={plan.title}
             planId={plan.id}
+            projects={projects}
+            projectHealth={projectHealth}
+            onMoveToProject={(projectId) => void handleMovePlanToProject(plan.id, projectId)}
+            onMoveToNewFolder={() => void handleMovePlanToNewFolder(plan.id)}
+            onRelinkProject={handleRelinkProject}
+            onRevealProject={handleRevealProject}
           />
         </div>
       )}
@@ -2294,11 +2470,13 @@ export default function App() {
               selectedCard.title,
               selectedCard.description,
               selectedCard.type,
-              selectedCard.repo,
+              selectedCard.projectId ?? "",
               selectedCard.files.join("|"),
               selectedCard.dependencies.join("|"),
             ].join("::")}
             card={selectedCard}
+            projects={projects}
+            planProjectId={plan?.projectId ?? null}
             feedbacks={feedbacks.filter((f) => f.cardId === selectedCard.id)}
             onClose={() => setSelectedCardId(null)}
             onAddFeedback={async (c, t, x) => {
@@ -2370,7 +2548,7 @@ export default function App() {
                 ...(updates.title !== undefined ? { title: updates.title } : {}),
                 ...(updates.description !== undefined ? { description: updates.description } : {}),
                 ...(updates.type !== undefined ? { type: updates.type } : {}),
-                ...(updates.repo !== undefined ? { repo: updates.repo } : {}),
+                ...(updates.projectId !== undefined ? { projectId: updates.projectId || null } : {}),
                 ...(updates.files !== undefined ? { files: cloneValue(updates.files) } : {}),
                 ...(updates.dependencies !== undefined ? { dependencies: cloneValue(updates.dependencies) } : {}),
               };
@@ -2454,6 +2632,9 @@ export default function App() {
 
       {newPlanModal && (
         <NewPlanModal
+          projects={projects}
+          defaultProjectId={newPlanProjectId}
+          onChooseFolder={() => chooseProjectFolder("Choose the plan's project folder")}
           actorId={currentActorId}
           actorAvatarSeed={currentActorAvatarSeed}
           onClose={() => setNewPlanModal(false)}
@@ -2470,6 +2651,8 @@ export default function App() {
       {newCardModal && plan && (
         <NewCardModal
           planId={plan.id}
+          planProjectId={plan.projectId ?? null}
+          projects={projects}
           existingCards={steps}
           apiBase={apiBaseForPlan(plan.id)}
           sessionId={sessionIdForPlan(plan.id)}

@@ -49,6 +49,8 @@ struct CreatePlanInput {
     title: String,
     icon: String,
     description: String,
+    #[serde(default)]
+    project_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -289,6 +291,12 @@ async fn create_plan_rest(
     Json(input): Json<CreatePlanInput>,
 ) -> ApiResult {
     let mut state = st.write().await;
+    let project_id = input.project_id.filter(|id| !id.is_empty());
+    if let Some(id) = &project_id {
+        if !state.projects.iter().any(|project| &project.id == id) {
+            return Err(json_error(StatusCode::NOT_FOUND, "Project not found"));
+        }
+    }
     let plan = Plan {
         id: state::gen_id("plan"),
         title: input.title,
@@ -297,6 +305,7 @@ async fn create_plan_rest(
         steps: Vec::new(),
         created_at: state::now_millis(),
         pinned: false,
+        project_id,
     };
     let id = plan.id.clone();
     state.plans.insert(0, plan.clone());
@@ -333,6 +342,7 @@ async fn import_plan(
     Json(mut plan): Json<Plan>,
 ) -> ApiResult {
     let mut state = st.write().await;
+    state::adopt_foreign_plan(&mut state, &mut plan, None);
     plan.id = state::gen_id("plan");
     plan.created_at = state::now_millis();
     let imported_ids: HashMap<String, String> = plan
@@ -395,17 +405,22 @@ async fn add_card_rest(
     Json(input): Json<AddCardInput>,
 ) -> ApiResult {
     let mut state = st.write().await;
+    let projects = state.projects.clone();
     let Some(plan) = state.plans.iter_mut().find(|plan| plan.id == plan_id) else {
         return Err(json_error(StatusCode::NOT_FOUND, "Plan not found"));
     };
     let before_plan = plan.clone();
+    let card_project =
+        state::card_project_choice(&projects, plan.project_id.as_deref(), input.project_id)
+            .map_err(|message| json_error(StatusCode::BAD_REQUEST, message))?;
     let next_order = plan.steps.len() as u32;
     let card = Card {
         id: input.id.unwrap_or_else(|| state::gen_id("card")),
         title: input.title,
         description: input.description,
         card_type: parse_card_type(&input.card_type),
-        repo: input.repo,
+        project_id: card_project,
+        legacy_repo: String::new(),
         files: input.files,
         dependencies: input.dependencies,
         file_changes: input.file_changes.unwrap_or_default(),
@@ -441,10 +456,12 @@ async fn update_card_rest(
     Json(input): Json<UpdateCardInput>,
 ) -> ApiResult {
     let mut state = st.write().await;
+    let projects = state.projects.clone();
     let Some(plan) = state.plans.iter_mut().find(|plan| plan.id == plan_id) else {
         return Err(json_error(StatusCode::NOT_FOUND, "Plan not found"));
     };
     let before_plan = plan.clone();
+    let plan_project_id = plan.project_id.clone();
     let Some(card) = plan.steps.iter_mut().find(|card| card.id == card_id) else {
         return Err(json_error(StatusCode::NOT_FOUND, "Card not found"));
     };
@@ -457,8 +474,10 @@ async fn update_card_rest(
     if let Some(value) = input.card_type {
         card.card_type = parse_card_type(&value);
     }
-    if let Some(value) = input.repo {
-        card.repo = value;
+    if let Some(value) = input.project_id {
+        card.project_id =
+            state::card_project_choice(&projects, plan_project_id.as_deref(), Some(value))
+                .map_err(|message| json_error(StatusCode::BAD_REQUEST, message))?;
     }
     if let Some(value) = input.files {
         card.files = value;
@@ -600,7 +619,8 @@ async fn fork_plan_rest(
             title: card.title.clone(),
             description: card.description.clone(),
             card_type: card.card_type.clone(),
-            repo: card.repo.clone(),
+            project_id: card.project_id.clone(),
+            legacy_repo: String::new(),
             files: card.files.clone(),
             dependencies: card
                 .dependencies
@@ -640,6 +660,7 @@ async fn fork_plan_rest(
         steps: next_steps,
         created_at: state::now_millis(),
         pinned: false,
+        project_id: source_plan.project_id.clone(),
     };
 
     state.plans.insert(0, forked_plan.clone());

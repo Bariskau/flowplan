@@ -9,8 +9,14 @@ import {
   Plus,
   ArrowCounterClockwise,
   ArrowClockwise,
+  Folder,
+  FolderOpen,
+  FolderDashed,
+  WarningCircle,
+  ArrowSquareOut,
+  LinkSimple,
 } from "@phosphor-icons/react";
-import type { Plan } from "../types";
+import type { Plan, Project, ProjectHealth } from "../types";
 import IconButton from "./ui/IconButton";
 import DropdownMenu, { DropdownItem } from "./ui/DropdownMenu";
 
@@ -29,6 +35,88 @@ interface ToolbarProps {
   redoDisabledReason?: string;
   planTitle: string;
   planId: string;
+  projects: Project[];
+  projectHealth: Record<string, ProjectHealth>;
+  onMoveToProject: (projectId: string | null) => void;
+  onMoveToNewFolder: () => void;
+  onRelinkProject: (projectId: string) => void;
+  onRevealProject: (projectId: string) => void;
+}
+
+/* ---- Project chip: where this plan's agents run ---- */
+function ProjectChip({
+  plan,
+  projects,
+  projectHealth,
+  onMoveToProject,
+  onMoveToNewFolder,
+  onRelinkProject,
+  onRevealProject,
+}: Pick<
+  ToolbarProps,
+  "plan" | "projects" | "projectHealth" | "onMoveToProject" | "onMoveToNewFolder" | "onRelinkProject" | "onRevealProject"
+>) {
+  const project = projects.find((candidate) => candidate.id === plan.projectId) ?? null;
+  const missing = project ? projectHealth[project.id]?.exists === false : false;
+
+  const trigger = !project ? (
+    <button
+      type="button"
+      title="This plan has no project folder yet"
+      className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-fp-warning/30 bg-fp-warning/[0.06] px-2.5 py-1 text-[11px] font-medium text-fp-warning cursor-pointer"
+    >
+      <FolderDashed size={12} />
+      Choose folder
+    </button>
+  ) : (
+    <button
+      type="button"
+      title={missing ? `Folder not found: ${project.path}` : project.path}
+      className={`inline-flex max-w-[180px] items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
+        missing
+          ? "border-fp-danger/30 bg-fp-danger/[0.08] text-fp-danger"
+          : "border-white/[0.06] bg-white/[0.03] text-white/62 hover:text-white/85 hover:bg-white/[0.06]"
+      }`}
+    >
+      {missing ? <WarningCircle size={12} weight="fill" /> : <Folder size={12} />}
+      <span className="overflow-hidden text-ellipsis whitespace-nowrap">{project.name}</span>
+    </button>
+  );
+
+  return (
+    <DropdownMenu trigger={trigger}>
+      {project && missing && (
+        <DropdownItem
+          onClick={() => onRelinkProject(project.id)}
+          icon={<LinkSimple size={14} />}
+          label="Relink folder…"
+          description={`Not found: ${project.path}`}
+          danger
+        />
+      )}
+      {project && !missing && (
+        <DropdownItem
+          onClick={() => onRevealProject(project.id)}
+          icon={<ArrowSquareOut size={14} />}
+          label="Reveal in Finder"
+          description={project.path}
+        />
+      )}
+      {projects.map((candidate) => (
+        <DropdownItem
+          key={candidate.id}
+          onClick={() => onMoveToProject(candidate.id)}
+          icon={<Folder size={14} />}
+          label={candidate.id === plan.projectId ? candidate.name : `Move to ${candidate.name}`}
+          checked={candidate.id === plan.projectId}
+        />
+      ))}
+      <DropdownItem onClick={onMoveToNewFolder} icon={<FolderOpen size={14} />} label="Choose another folder…" />
+      {project && (
+        <DropdownItem onClick={() => onMoveToProject(null)} icon={<FolderDashed size={14} />} label="Remove from project" />
+      )}
+    </DropdownMenu>
+  );
 }
 
 /* ---- CopyRef inline ---- */
@@ -70,11 +158,27 @@ function Toolbar({
   redoDisabledReason,
   planTitle,
   planId,
+  projects,
+  projectHealth,
+  onMoveToProject,
+  onMoveToNewFolder,
+  onRelinkProject,
+  onRevealProject,
 }: ToolbarProps) {
   return (
     <div className="h-[var(--spacing-fp-toolbar)] border border-white/8 bg-[rgba(32,33,36,0.58)] backdrop-blur-[28px] supports-[backdrop-filter]:backdrop-saturate-150 rounded-full inline-flex items-center gap-2 px-4 shrink-0 z-10 animate-toolbar-in">
       {/* ---- Left: Title, count, CopyRef, Add ---- */}
       <div className="flex items-center gap-2 min-w-0">
+        <ProjectChip
+          plan={plan}
+          projects={projects}
+          projectHealth={projectHealth}
+          onMoveToProject={onMoveToProject}
+          onMoveToNewFolder={onMoveToNewFolder}
+          onRelinkProject={onRelinkProject}
+          onRevealProject={onRevealProject}
+        />
+
         <span className="text-[13px] font-semibold text-fp-text overflow-hidden text-ellipsis whitespace-nowrap leading-none tracking-tight min-w-0 flex-shrink">
           {planTitle}
         </span>

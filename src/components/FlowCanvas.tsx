@@ -158,6 +158,8 @@ interface FlowCanvasProps {
   onViewportChange?: (viewport: FlowViewport | null) => void;
   readOnly?: boolean;
   readOnlyLabel?: string;
+  /** Project id → display name, for cards that name their own project. */
+  projectNames?: Record<string, string>;
 }
 
 function areStringArraysEqual(prev: string[] = [], next: string[] = []) {
@@ -228,7 +230,12 @@ function areFlowCanvasPropsEqual(prev: FlowCanvasProps, next: FlowCanvasProps) {
   if (prev.onFrameChange !== next.onFrameChange) return false;
   if (prev.onViewportChange !== next.onViewportChange) return false;
   if (prev.readOnly !== next.readOnly || prev.readOnlyLabel !== next.readOnlyLabel) return false;
+  if (!next.cards.every((card) => projectNameOf(prev, card) === projectNameOf(next, card))) return false;
   return true;
+}
+
+function projectNameOf(props: Pick<FlowCanvasProps, "projectNames">, card: Card) {
+  return card.projectId ? props.projectNames?.[card.projectId] ?? "Unknown project" : undefined;
 }
 
 function isNodeDataEqual(prev: CardNodeData, next: CardNodeData) {
@@ -241,7 +248,8 @@ function isNodeDataEqual(prev: CardNodeData, next: CardNodeData) {
     prev.onFileClick === next.onFileClick &&
     prev.onEdit === next.onEdit &&
     prev.onDelete === next.onDelete &&
-    prev.highlight === next.highlight
+    prev.highlight === next.highlight &&
+    prev.projectName === next.projectName
   );
 }
 
@@ -344,6 +352,7 @@ function FlowCanvasInner({
   onViewportChange,
   readOnly = false,
   readOnlyLabel,
+  projectNames,
 }: FlowCanvasProps) {
   const { fitView, zoomIn, zoomOut, getNodes, getViewport } = useReactFlow();
   const hasFitView = useRef(false);
@@ -375,10 +384,12 @@ function FlowCanvasInner({
           onEdit: readOnly ? undefined : onEditCard,
           onDelete: readOnly ? undefined : onDeleteCard,
           highlight: highlightMap[card.id] || null,
+          projectName: projectNameOf({ projectNames }, card),
         },
       };
     });
   }, [
+    projectNames,
     cards,
     savedPositions,
     autoLayout,

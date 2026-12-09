@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use crate::state::{
     self, Card, CardType, Feedback, FileChange, HistoryActor, HistoryChange, HistoryChangeKind,
-    HistorySource, Plan, Position, SharedState,
+    HistorySource, Plan, Position, Project, SharedState,
 };
 
 pub struct PlannerHandler {
@@ -28,6 +28,11 @@ struct CreatePlanParams {
     title: String,
     icon: String,
     description: String,
+    /// Absolute path of the project folder the work happens in, normally your
+    /// current working directory. FlowPlan groups the plan under that project
+    /// (creating it on first use). Omit only when the work has no folder.
+    #[serde(default)]
+    project_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -35,7 +40,11 @@ struct CardEntry {
     title: String,
     description: String,
     card_type: CardType,
-    repo: String,
+    /// Absolute folder of a different project, only for cards that work
+    /// outside the plan's project (multi-repo plans). Omit otherwise.
+    /// `repo` is accepted as a deprecated alias.
+    #[serde(default, alias = "repo")]
+    project_path: Option<String>,
     files: Vec<String>,
     dependencies: Vec<String>,
     file_changes: Option<Vec<FileChangeEntry>>,
@@ -61,7 +70,14 @@ struct GetCardsParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-struct ListPlansParams {}
+struct ListPlansParams {
+    /// Only list plans of the project at this absolute folder path.
+    #[serde(default)]
+    project_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ListProjectsParams {}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct GetPlanParams {
@@ -94,7 +110,10 @@ struct UpdateCardParams {
     title: Option<String>,
     description: Option<String>,
     card_type: Option<CardType>,
-    repo: Option<String>,
+    /// Absolute folder of the project this card works in. Pass an empty
+    /// string to reset it to the plan's project. `repo` is a deprecated alias.
+    #[serde(default, alias = "repo")]
+    project_path: Option<String>,
     files: Option<Vec<String>>,
     dependencies: Option<Vec<String>>,
     file_changes: Option<Vec<FileChangeEntry>>,
@@ -164,13 +183,27 @@ fn build_file_changes(entries: Vec<FileChangeEntry>) -> HashMap<String, FileChan
     map
 }
 
-fn card_summary_json(card: &Card) -> serde_json::Value {
+fn project_path_of(projects: &[Project], project_id: Option<&str>) -> Option<String> {
+    let project_id = project_id?;
+    projects
+        .iter()
+        .find(|project| project.id == project_id)
+        .map(|project| project.path.clone())
+}
+
+/// `projectPath` is where the card's work happens: its own project if it
+/// has one, else the plan's.
+fn card_summary_json(projects: &[Project], plan: &Plan, card: &Card) -> serde_json::Value {
+    let project_path = project_path_of(
+        projects,
+        card.project_id.as_deref().or(plan.project_id.as_deref()),
+    );
     serde_json::json!({
         "id": card.id,
         "title": card.title,
         "description": card.description,
         "type": card.card_type.as_str(),
-        "repo": card.repo,
+        "projectPath": project_path,
         "files": card.files,
         "dependencies": card.dependencies,
         "hasFileChanges": !card.file_changes.is_empty(),
@@ -206,6 +239,17 @@ impl PlannerHandler {
         Parameters(params): Parameters<CreatePlanParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let mut state = self.state.write().await;
+        let project_id = match params.project_path.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(path) => match state::find_or_create_project(&mut state.projects, path) {
+                Some(id) => Some(id),
+                None => {
+                    return Ok(CallToolResult::error(vec![Content::text(format!(
+                        "project_path '{path}' is not an absolute path. Pass the absolute path of your working directory, e.g. /Users/me/code/app."
+                    ))]));
+                }
+            },
+        };
         let plan = Plan {
             id: state::gen_id("plan"),
             title: params.title,
@@ -214,6 +258,7 @@ impl PlannerHandler {
             steps: Vec::new(),
             created_at: state::now_millis(),
             pinned: false,
+            project_id,
         };
         let plan_id = plan.id.clone();
         state.plans.insert(0, plan.clone());
@@ -242,7 +287,11 @@ impl PlannerHandler {
             Some("Created plan".to_string()),
         );
         Ok(CallToolResult::success(vec![Content::text(
-            serde_json::json!({ "planId": plan_id }).to_string(),
+            serde_json::json!({
+                "planId": plan_id,
+                "projectPath": state::project_path(&state, plan.project_id.as_deref()),
+            })
+            .to_string(),
         )]))
     }
 
@@ -251,7 +300,10 @@ impl PlannerHandler {
         &self,
         Parameters(params): Parameters<AddCardsParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let mut state = self.state.write().await;
+        let mut guard = self.state.write().await;
+        let state = &mut *guard;
+        // Projects named by the cards are only kept if the call succeeds.
+        let mut projects = state.projects.clone();
         let Some(plan) = state
             .plans
             .iter_mut()
@@ -301,12 +353,25 @@ impl PlannerHandler {
                 ))]));
             }
 
+            let card_project = match entry.project_path.as_deref().map(str::trim) {
+                None | Some("") => None,
+                Some(path) => {
+                    if state::normalize_project_path(path).is_none() {
+                        return Ok(CallToolResult::error(vec![Content::text(format!(
+                            "Card '{}': project_path '{path}' is not an absolute path. Nothing was added.",
+                            entry.title
+                        ))]));
+                    }
+                    state::card_project_for_path(&mut projects, plan.project_id.as_deref(), path)
+                }
+            };
             new_cards.push(Card {
                 id: generated_ids[index].clone(),
                 title: entry.title,
                 description: entry.description,
                 card_type: entry.card_type,
-                repo: entry.repo,
+                project_id: card_project,
+                legacy_repo: String::new(),
                 files: entry.files,
                 dependencies: resolved_dependencies,
                 file_changes: entry
@@ -325,11 +390,12 @@ impl PlannerHandler {
             ))]));
         }
         plan.steps = candidate_steps;
+        state.projects = projects;
         let card_ids = generated_ids;
 
         let after_plan = plan.clone();
         let snapshot_positions = state.positions.get(&params.plan_id).cloned();
-        state::save_state(&state);
+        state::save_state(state);
         append_agent_history(
             &after_plan,
             snapshot_positions.as_ref(),
@@ -429,7 +495,7 @@ impl PlannerHandler {
             .iter()
             .skip(offset)
             .take(limit)
-            .map(card_summary_json)
+            .map(|card| card_summary_json(&state.projects, plan, card))
             .collect();
 
         Ok(CallToolResult::success(vec![Content::text(
@@ -447,23 +513,69 @@ impl PlannerHandler {
     #[tool(description = "List all plans.")]
     async fn list_plans(
         &self,
-        Parameters(_params): Parameters<ListPlansParams>,
+        Parameters(params): Parameters<ListPlansParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let state = self.state.read().await;
+        let filter = match params.project_path.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(path) => {
+                let normalized = state::normalize_project_path(path);
+                let project_id = state
+                    .projects
+                    .iter()
+                    .find(|project| Some(&project.path) == normalized.as_ref())
+                    .map(|project| project.id.clone());
+                // An unknown folder simply has no plans yet.
+                Some(project_id.unwrap_or_default())
+            }
+        };
         let plans: Vec<serde_json::Value> = state
             .plans
             .iter()
+            .filter(|plan| match &filter {
+                None => true,
+                Some(project_id) => plan.project_id.as_deref() == Some(project_id.as_str()),
+            })
             .map(|plan| {
                 serde_json::json!({
                     "id": plan.id,
                     "title": plan.title,
                     "icon": plan.icon,
                     "cardCount": plan.steps.len(),
+                    "projectPath": project_path_of(&state.projects, plan.project_id.as_deref()),
                 })
             })
             .collect();
         Ok(CallToolResult::success(vec![Content::text(
             serde_json::to_string(&plans).unwrap_or_default(),
+        )]))
+    }
+
+    #[tool(
+        description = "List the projects (folders) FlowPlan knows, with how many plans each has. A project is created automatically when create_plan gets a new project_path."
+    )]
+    async fn list_projects(
+        &self,
+        Parameters(_params): Parameters<ListProjectsParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let state = self.state.read().await;
+        let projects: Vec<serde_json::Value> = state
+            .projects
+            .iter()
+            .map(|project| {
+                serde_json::json!({
+                    "name": project.name,
+                    "path": project.path,
+                    "planCount": state
+                        .plans
+                        .iter()
+                        .filter(|plan| plan.project_id.as_deref() == Some(project.id.as_str()))
+                        .count(),
+                })
+            })
+            .collect();
+        Ok(CallToolResult::success(vec![Content::text(
+            serde_json::to_string(&projects).unwrap_or_default(),
         )]))
     }
 
@@ -480,13 +592,18 @@ impl PlannerHandler {
             ))]));
         };
 
-        let cards: Vec<serde_json::Value> = plan.steps.iter().map(card_summary_json).collect();
+        let cards: Vec<serde_json::Value> = plan
+            .steps
+            .iter()
+            .map(|card| card_summary_json(&state.projects, plan, card))
+            .collect();
         Ok(CallToolResult::success(vec![Content::text(
             serde_json::json!({
                 "id": plan.id,
                 "title": plan.title,
                 "icon": plan.icon,
                 "description": plan.description,
+                "projectPath": project_path_of(&state.projects, plan.project_id.as_deref()),
                 "cards": cards,
             })
             .to_string(),
@@ -591,7 +708,9 @@ impl PlannerHandler {
         &self,
         Parameters(params): Parameters<UpdateCardParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let mut state = self.state.write().await;
+        let mut guard = self.state.write().await;
+        let state = &mut *guard;
+        let mut projects = state.projects.clone();
         let Some(plan) = state
             .plans
             .iter_mut()
@@ -603,6 +722,23 @@ impl PlannerHandler {
             ))]));
         };
         let before_plan = plan.clone();
+        // None = leave as is; Some(None) = the plan's project.
+        let next_card_project = match params.project_path.as_deref().map(str::trim) {
+            None => None,
+            Some("") => Some(None),
+            Some(path) => {
+                if state::normalize_project_path(path).is_none() {
+                    return Ok(CallToolResult::error(vec![Content::text(format!(
+                        "project_path '{path}' is not an absolute path. Nothing was changed."
+                    ))]));
+                }
+                Some(state::card_project_for_path(
+                    &mut projects,
+                    plan.project_id.as_deref(),
+                    path,
+                ))
+            }
+        };
         let Some(card) = plan.steps.iter_mut().find(|card| card.id == params.card_id) else {
             return Ok(CallToolResult::error(vec![Content::text(format!(
                 "Card '{}' not found in plan '{}'",
@@ -619,8 +755,8 @@ impl PlannerHandler {
         if let Some(card_type) = params.card_type {
             card.card_type = card_type;
         }
-        if let Some(repo) = params.repo {
-            card.repo = repo;
+        if let Some(project_id) = next_card_project {
+            card.project_id = project_id;
         }
         if let Some(files) = params.files {
             card.files = files;
@@ -644,7 +780,7 @@ impl PlannerHandler {
 
         let after_plan = plan.clone();
         let snapshot_positions = state.positions.get(&params.plan_id).cloned();
-        state::save_state(&state);
+        state::save_state(state);
         append_agent_history(
             &after_plan,
             snapshot_positions.as_ref(),
@@ -716,7 +852,7 @@ mod tests {
             title: title.to_string(),
             description: String::new(),
             card_type: CardType::Edit,
-            repo: String::new(),
+            project_path: None,
             files: Vec::new(),
             dependencies: dependencies.iter().map(|d| d.to_string()).collect(),
             file_changes: None,
@@ -742,6 +878,7 @@ mod tests {
             steps: Vec::new(),
             created_at: 0,
             pinned: false,
+            project_id: None,
         });
         let shared: SharedState = Arc::new(RwLock::new(app));
         let handler = PlannerHandler::new(shared.clone());
@@ -770,5 +907,50 @@ mod tests {
             .unwrap();
         assert_ne!(result.is_error, Some(true), "{}", text_of(&result));
         assert_eq!(shared.read().await.plans[0].steps.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn create_plan_groups_plans_by_project_path() {
+        let dir = std::env::temp_dir().join(format!("flowplan-proj-{}", state::gen_id("t")));
+        // SAFETY: tests in this binary only ever set this variable to a temp dir.
+        unsafe { std::env::set_var("FLOWPLAN_STATE_DIR", dir.join("state")) };
+        let api = dir.join("api");
+        std::fs::create_dir_all(&api).unwrap();
+        let shared: SharedState = Arc::new(RwLock::new(state::AppState::default()));
+        let handler = PlannerHandler::new(shared.clone());
+
+        let create = |path: Option<String>| CreatePlanParams {
+            title: "P".into(),
+            icon: String::new(),
+            description: String::new(),
+            project_path: path,
+        };
+        let api_path = api.to_string_lossy().to_string();
+        for path in [Some(api_path.clone()), Some(format!("{api_path}/")), None] {
+            let result = handler.create_plan(Parameters(create(path))).await.unwrap();
+            assert_ne!(result.is_error, Some(true), "{}", text_of(&result));
+        }
+        let relative = handler
+            .create_plan(Parameters(create(Some("code/api".into()))))
+            .await
+            .unwrap();
+        assert_eq!(relative.is_error, Some(true));
+
+        let state = shared.read().await;
+        assert_eq!(state.projects.len(), 1);
+        assert_eq!(state.plans.len(), 3);
+        drop(state);
+
+        let listed = handler
+            .list_plans(Parameters(ListPlansParams {
+                project_path: Some(api_path),
+            }))
+            .await
+            .unwrap();
+        let content = serde_json::to_value(&listed.content[0]).unwrap();
+        let listed: Vec<serde_json::Value> =
+            serde_json::from_str(content["text"].as_str().unwrap()).unwrap();
+        assert_eq!(listed.len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

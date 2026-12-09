@@ -116,7 +116,8 @@ function formatFieldLabel(field: string): string {
     case "type":
       return "Type";
     case "repo":
-      return "Repo";
+    case "project":
+      return "Project";
     case "order":
       return "Order";
     default:

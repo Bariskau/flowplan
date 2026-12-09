@@ -66,7 +66,6 @@ function toCard(cardId: string, cardMap: Y.Map<unknown>): Card {
     title: typeof cardMap.get("title") === "string" ? (cardMap.get("title") as string) : "",
     description: typeof cardMap.get("description") === "string" ? (cardMap.get("description") as string) : "",
     type: (typeof cardMap.get("type") === "string" ? (cardMap.get("type") as string) : "edit") as Card["type"],
-    repo: typeof cardMap.get("repo") === "string" ? (cardMap.get("repo") as string) : "",
     files: parseJsonValue<string[]>(cardMap.get("files_json"), []),
     dependencies: parseJsonValue<string[]>(cardMap.get("dependencies_json"), []),
     fileChanges: parseJsonValue<Record<string, NonNullable<Card["fileChanges"]>[string]>>(
@@ -141,7 +140,7 @@ export class FlowPlanCollabDoc {
         cardMap.set("title", card.title);
         cardMap.set("description", card.description);
         cardMap.set("type", card.type);
-        cardMap.set("repo", card.repo);
+        // Project folders are machine-local and never shared with peers.
         cardMap.set("order", card.order ?? 0);
         cardMap.set("files_json", JSON.stringify(card.files ?? []));
         cardMap.set("dependencies_json", JSON.stringify(card.dependencies ?? []));

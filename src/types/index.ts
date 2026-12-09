@@ -9,7 +9,8 @@ export interface Card {
   title: string;
   description: string;
   type: "research" | "planning" | "create" | "edit" | "test";
-  repo: string;
+  /** Only set when the card works in a different project than its plan. */
+  projectId?: string | null;
   files: string[];
   dependencies: string[];
   fileChanges?: Record<string, FileChange>;
@@ -24,6 +25,26 @@ export interface Plan {
   steps: Card[];
   createdAt: number;
   pinned?: boolean;
+  /** The project (folder) the plan belongs to; null = unassigned. */
+  projectId?: string | null;
+}
+
+export type CliTool = "claude" | "codex" | "agy";
+
+/** A folder on disk that plans belong to. Machine-local; never synced to peers. */
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  createdAt: number;
+  lastOpenedAt: number;
+  defaultCli?: CliTool | null;
+}
+
+export interface ProjectHealth {
+  exists: boolean;
+  isDir: boolean;
+  isGitRepo: boolean;
 }
 
 export interface Feedback {
@@ -40,6 +61,7 @@ export interface Feedback {
 }
 
 export interface AppState {
+  projects: Project[];
   plans: Plan[];
   feedbacks: Feedback[];
   positions: Record<string, Record<string, { x: number; y: number }>>;

@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { X, Plus, ChatCircleDots, Folders, Lightning, PencilSimple, CheckCircle } from "@phosphor-icons/react";
 import { TC } from "../lib/theme";
 import * as api from "../lib/api";
-import type { Card } from "../types";
+import type { Card, Project } from "../types";
 import useEscapeClose from "../hooks/useEscapeClose";
 import Button from "./ui/Button";
 import IconButton from "./ui/IconButton";
@@ -21,6 +21,8 @@ const TYPE_ICON: Record<string, React.ReactNode> = {
 
 interface NewCardModalProps {
   planId: string;
+  planProjectId?: string | null;
+  projects?: Project[];
   existingCards: Card[];
   apiBase?: string;
   sessionId?: string;
@@ -32,6 +34,8 @@ interface NewCardModalProps {
 
 export default function NewCardModal({
   planId,
+  planProjectId = null,
+  projects = [],
   existingCards,
   apiBase,
   sessionId,
@@ -43,7 +47,9 @@ export default function NewCardModal({
   const [title, setTitle] = useState("");
   const [desc, setDesc] = useState("");
   const [cardType, setCardType] = useState("edit");
-  const [repo, setRepo] = useState("");
+  const [projectId, setProjectId] = useState("");
+  const otherProjects = projects.filter((project) => project.id !== planProjectId);
+  const planProject = projects.find((project) => project.id === planProjectId) ?? null;
   const filesStr = "";
   const deps: string[] = [];
   const [saving, setSaving] = useState(false);
@@ -63,7 +69,7 @@ export default function NewCardModal({
         title: title.trim(),
         description: desc.trim(),
         type: cardType,
-        repo: repo.trim(),
+        projectId: projectId || null,
         files,
         dependencies: deps,
       }, "rest", apiBase, sessionId, actorId, actorAvatarSeed);
@@ -72,7 +78,7 @@ export default function NewCardModal({
         title: title.trim(),
         description: desc.trim(),
         type: cardType as Card["type"],
-        repo: repo.trim(),
+        projectId: projectId || null,
         files,
         dependencies: deps,
         fileChanges: {},
@@ -179,16 +185,22 @@ export default function NewCardModal({
               )}
             </div>
 
-            {/* Repository */}
-            <div>
-              <label className="fp-label">Repository</label>
-              <input
-                value={repo}
-                onChange={(e) => setRepo(e.target.value)}
-                placeholder="/path/to/repo"
-                className="fp-input font-mono !text-xs"
-              />
-            </div>
+            {/* Project: only offered when there is another one to pick */}
+            {otherProjects.length > 0 && (
+              <div>
+                <label className="fp-label">Runs in</label>
+                <select value={projectId} onChange={(e) => setProjectId(e.target.value)} className="fp-input !text-xs">
+                  <option value="">
+                    {planProject ? `Plan's project (${planProject.name})` : "Plan's project"}
+                  </option>
+                  {otherProjects.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name} — {project.path}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
         </div>
 

@@ -40,7 +40,9 @@ pub struct AddCardInput {
     pub description: String,
     #[serde(rename = "type")]
     pub card_type: String,
-    pub repo: String,
+    /// `None` = the plan's project.
+    #[serde(default)]
+    pub project_id: Option<String>,
     #[serde(default)]
     pub files: Vec<String>,
     #[serde(default)]
@@ -57,7 +59,8 @@ pub struct UpdateCardInput {
     pub description: Option<String>,
     #[serde(rename = "type")]
     pub card_type: Option<String>,
-    pub repo: Option<String>,
+    /// `Some("")` resets the card to the plan's project.
+    pub project_id: Option<String>,
     pub files: Option<Vec<String>>,
     pub dependencies: Option<Vec<String>>,
     #[serde(rename = "fileChanges")]
@@ -99,7 +102,8 @@ fn fork_plan_snapshot(
             title: card.title.clone(),
             description: card.description.clone(),
             card_type: card.card_type.clone(),
-            repo: card.repo.clone(),
+            project_id: card.project_id.clone(),
+            legacy_repo: String::new(),
             files: card.files.clone(),
             dependencies: card
                 .dependencies
@@ -139,6 +143,7 @@ fn fork_plan_snapshot(
             steps: next_steps,
             created_at: state::now_millis(),
             pinned: false,
+            project_id: source_plan.project_id.clone(),
         },
         next_positions,
     )
@@ -200,10 +205,17 @@ pub async fn create_plan(
     title: String,
     icon: String,
     description: String,
+    project_id: Option<String>,
     actor_id: Option<String>,
     actor_avatar_seed: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
+    let project_id = project_id.filter(|id| !id.is_empty());
+    if let Some(id) = &project_id {
+        if !s.projects.iter().any(|project| &project.id == id) {
+            return Err("Project not found".to_string());
+        }
+    }
     let plan = Plan {
         id: state::gen_id("plan"),
         title,
@@ -212,6 +224,7 @@ pub async fn create_plan(
         steps: Vec::new(),
         created_at: state::now_millis(),
         pinned: false,
+        project_id,
     };
     let id = plan.id.clone();
     s.plans.insert(0, plan.clone());
@@ -246,10 +259,12 @@ pub async fn create_plan(
 pub async fn import_plan(
     st: TauriState<'_, SharedState>,
     mut plan: Plan,
+    project_id: Option<String>,
     actor_id: Option<String>,
     actor_avatar_seed: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
+    state::adopt_foreign_plan(&mut s, &mut plan, project_id);
     plan.id = state::gen_id("plan");
     plan.created_at = state::now_millis();
     let imported_ids: HashMap<String, String> = plan
@@ -432,10 +447,13 @@ pub async fn add_card(
     actor_avatar_seed: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
+    let projects = s.projects.clone();
     let Some(plan) = s.plans.iter_mut().find(|plan| plan.id == plan_id) else {
         return Err("Plan not found".to_string());
     };
     let before_plan = plan.clone();
+    let card_project =
+        state::card_project_choice(&projects, plan.project_id.as_deref(), card.project_id)?;
     let card_type = match card.card_type.as_str() {
         "research" => CardType::Research,
         "planning" => CardType::Planning,
@@ -449,7 +467,8 @@ pub async fn add_card(
         title: card.title,
         description: card.description,
         card_type,
-        repo: card.repo,
+        project_id: card_project,
+        legacy_repo: String::new(),
         files: card.files,
         dependencies: card.dependencies,
         file_changes: card.file_changes.unwrap_or_default(),
@@ -489,10 +508,12 @@ pub async fn update_card(
     actor_avatar_seed: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
+    let projects = s.projects.clone();
     let Some(plan) = s.plans.iter_mut().find(|plan| plan.id == plan_id) else {
         return Err("Plan not found".to_string());
     };
     let before_plan = plan.clone();
+    let plan_project_id = plan.project_id.clone();
     let Some(card) = plan.steps.iter_mut().find(|card| card.id == card_id) else {
         return Err("Card not found".to_string());
     };
@@ -511,8 +532,9 @@ pub async fn update_card(
             _ => CardType::Edit,
         };
     }
-    if let Some(value) = updates.repo {
-        card.repo = value;
+    if let Some(value) = updates.project_id {
+        card.project_id =
+            state::card_project_choice(&projects, plan_project_id.as_deref(), Some(value))?;
     }
     if let Some(value) = updates.files {
         card.files = value;
@@ -642,6 +664,12 @@ pub async fn apply_peer_snapshot(
         .iter()
         .find(|candidate| candidate.id == plan.id)
         .cloned();
+    // Project folders are machine-local: keep this machine's assignment.
+    let mut plan = plan;
+    let local_project = before_plan
+        .as_ref()
+        .and_then(|previous| previous.project_id.clone());
+    state::adopt_foreign_plan(&mut s, &mut plan, local_project);
     match s.plans.iter_mut().find(|candidate| candidate.id == plan.id) {
         Some(existing) => *existing = plan.clone(),
         None => s.plans.insert(0, plan.clone()),

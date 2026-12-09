@@ -1,4 +1,5 @@
 mod commands;
+mod projects;
 mod server;
 mod state;
 mod tools;
@@ -99,10 +100,21 @@ fn main() {
             commands::delete_card,
             commands::apply_peer_snapshot,
             commands::take_startup_warning,
+            projects::pick_project_folder,
+            projects::add_project,
+            projects::rename_project,
+            projects::relink_project,
+            projects::remove_project,
+            projects::set_project_default_cli,
+            projects::touch_project,
+            projects::set_plan_project,
+            projects::check_projects,
+            projects::reveal_project,
         ])
         .setup(move |app| {
             app.handle()
                 .plugin(tauri_plugin_updater::Builder::new().build())?;
+            app.handle().plugin(tauri_plugin_dialog::init())?;
 
             // Force dark theme on the main window
             if let Some(window) = app.get_webview_window("main") {

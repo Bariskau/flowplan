@@ -30,6 +30,8 @@ export interface CardNodeData extends Record<string, unknown> {
   onEdit?: (cardId: string) => void;
   onDelete?: (cardId: string) => void;
   highlight?: "added" | "modified" | null;
+  /** Shown only for cards that run in a different project than their plan. */
+  projectName?: string;
 }
 
 /* ---- CopyRef button ---- */
@@ -73,7 +75,7 @@ function ChangeDot({ changeType }: { changeType?: string }) {
 
 /* ---- Main node ---- */
 function CardNode({ data, selected, isConnectable }: NodeProps & { data: CardNodeData }) {
-  const { card, feedbackCount, planTitle, onFileClick, highlight } = data;
+  const { card, feedbackCount, planTitle, onFileClick, highlight, projectName } = data;
 
   const tc = TC[card.type] || { l: card.type, c: "#10b981", bg: "rgba(16,185,129,0.10)" };
   const TypeIcon = TYPE_ICON[card.type];
@@ -134,11 +136,14 @@ function CardNode({ data, selected, isConnectable }: NodeProps & { data: CardNod
           </div>
         )}
 
-        {/* ---- Repo ---- */}
-        {card.repo && (
-          <div className="text-[10px] font-mono text-fp-dim flex items-center gap-1 mt-auto">
+        {/* ---- Project (only when it differs from the plan's) ---- */}
+        {projectName && (
+          <div
+            className="text-[10px] font-mono text-fp-dim flex items-center gap-1 mt-auto"
+            title="This card runs in a different project than the plan"
+          >
             <Folders size={10} weight="regular" className="shrink-0 opacity-50" />
-            <span className="overflow-hidden text-ellipsis whitespace-nowrap">{card.repo}</span>
+            <span className="overflow-hidden text-ellipsis whitespace-nowrap">{projectName}</span>
           </div>
         )}
 

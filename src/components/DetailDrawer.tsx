@@ -14,7 +14,7 @@ import {
 } from "@phosphor-icons/react";
 import { TC, FB } from "../lib/theme";
 import { Md } from "../lib/markdown";
-import type { Card, Feedback, FileChange } from "../types";
+import type { Card, Feedback, FileChange, Project } from "../types";
 import Button from "./ui/Button";
 import IconButton from "./ui/IconButton";
 import Chip, { type ChipVariant } from "./ui/Chip";
@@ -36,6 +36,10 @@ interface DetailDrawerProps {
   onFileClick: (path: string, change: FileChange) => void;
   onSelectCard: (id: string) => void;
   onEditCard?: (planId: string, cardId: string, updates: Record<string, any>) => void;
+  /** Known projects, to show and pick where the card runs. */
+  projects?: Project[];
+  /** The plan's project; a card without its own project runs there. */
+  planProjectId?: string | null;
 }
 
 /* ---- Type icon helper ---- */
@@ -214,18 +218,25 @@ function DetailDrawer({
   onDeleteFeedback,
   onFileClick,
   onEditCard,
+  projects = [],
+  planProjectId = null,
 }: DetailDrawerProps) {
   const [editing, setEditing] = useState(false);
   const [editTitle, setEditTitle] = useState(card.title);
   const [editDesc, setEditDesc] = useState(card.description);
   const [editType, setEditType] = useState(card.type);
-  const [editRepo, setEditRepo] = useState(card.repo);
+  const [editProjectId, setEditProjectId] = useState(card.projectId ?? "");
   const [editFiles, setEditFiles] = useState(card.files.join("\n"));
   const [editDeps, setEditDeps] = useState<string[]>(card.dependencies);
 
   const [descPreview, setDescPreview] = useState(false);
   const [fbTab, setFbTab] = useState<"question" | "directive" | "issue">("question");
   const [fbText, setFbText] = useState("");
+
+  const planProject = projects.find((project) => project.id === planProjectId) ?? null;
+  const cardProject = card.projectId
+    ? projects.find((project) => project.id === card.projectId) ?? null
+    : planProject;
 
   const tc = TC[card.type] || { l: card.type, c: "#10b981", bg: "rgba(16,185,129,0.10)" };
 
@@ -234,7 +245,7 @@ function DetailDrawer({
     setEditTitle(card.title);
     setEditDesc(card.description);
     setEditType(card.type);
-    setEditRepo(card.repo);
+    setEditProjectId(card.projectId ?? "");
     setEditFiles(card.files.join("\n"));
     setEditDeps([...card.dependencies]);
     setEditing(true);
@@ -251,12 +262,12 @@ function DetailDrawer({
       title: editTitle,
       description: editDesc,
       type: editType,
-      repo: editRepo,
+      projectId: editProjectId,
       files,
       dependencies: editDeps,
     });
     setEditing(false);
-  }, [onEditCard, planId, card.id, editTitle, editDesc, editType, editRepo, editFiles, editDeps]);
+  }, [onEditCard, planId, card.id, editTitle, editDesc, editType, editProjectId, editFiles, editDeps]);
 
   /* Cancel editing */
   const cancelEdit = useCallback(() => setEditing(false), []);
@@ -369,15 +380,28 @@ function DetailDrawer({
               )}
             </div>
 
-            {/* Repository */}
+            {/* Project */}
             <div>
-              <label className="fp-label">Repository</label>
-              <input
-                value={editRepo}
-                onChange={(e) => setEditRepo(e.target.value)}
-                placeholder="/path/to/repo"
-                className="fp-input font-mono text-xs"
-              />
+              <label className="fp-label">Runs in</label>
+              <select
+                value={editProjectId}
+                onChange={(e) => setEditProjectId(e.target.value)}
+                className="fp-input text-xs"
+              >
+                <option value="">
+                  {planProject ? `Plan's project (${planProject.name})` : "Plan's project (none yet)"}
+                </option>
+                {projects
+                  .filter((project) => project.id !== planProjectId)
+                  .map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name} — {project.path}
+                    </option>
+                  ))}
+              </select>
+              <div className="mt-1 text-[11px] text-fp-dim leading-relaxed">
+                Pick another project only for multi-repo plans. Open new folders from the sidebar.
+              </div>
             </div>
 
             {/* Files */}
@@ -410,24 +434,35 @@ function DetailDrawer({
               </div>
             </div>
 
-            {/* Repository */}
+            {/* Project */}
             <div className="p-3 border-b border-fp-border">
-              <div className="text-[10px] font-mono uppercase tracking-wider text-fp-dim mb-1.5">Repository</div>
-              {card.repo ? (
-                <div className="flex items-center gap-2 py-2 px-3 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-fp-dim mb-1.5">
+                Runs in{card.projectId ? "" : " · plan's project"}
+              </div>
+              {cardProject ? (
+                <div
+                  className="flex items-center gap-2 py-2 px-3 rounded-xl bg-white/[0.03] border border-white/[0.06]"
+                  title={cardProject.path}
+                >
                   <Folders size={14} className="text-white/30 shrink-0" />
-                  <span className="text-[13px] font-mono text-white/60 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">
-                    {card.repo}
+                  <span className="text-[13px] text-white/70 shrink-0">{cardProject.name}</span>
+                  <span className="text-[12px] font-mono text-white/35 flex-1 overflow-hidden text-ellipsis whitespace-nowrap [direction:rtl] text-left">
+                    {cardProject.path}
                   </span>
                   <button
-                    onClick={() => navigator.clipboard.writeText(card.repo)}
+                    onClick={() => navigator.clipboard.writeText(cardProject.path)}
+                    aria-label="Copy folder path"
                     className="shrink-0 text-white/20 hover:text-white/50 transition-colors bg-transparent border-none cursor-pointer p-0"
                   >
                     <Copy size={13} />
                   </button>
                 </div>
+              ) : card.projectId ? (
+                <div className="text-xs text-fp-dim italic">A project that is not on this machine</div>
               ) : (
-                <div className="text-xs text-fp-dim italic">No repository specified</div>
+                <div className="text-xs text-fp-dim italic">
+                  No project yet. Choose the plan's folder from the toolbar.
+                </div>
               )}
             </div>
 
