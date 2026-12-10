@@ -33,7 +33,7 @@ import {
   ChatCircleText,
 } from "@phosphor-icons/react";
 import { OVERLAY_TITLEBAR } from "../lib/platform";
-import logoUrl from "../assets/logo.png";
+import FlowPlanLogo from "./ui/FlowPlanLogo";
 
 interface SidebarProps {
   plans: Plan[];
@@ -65,9 +65,7 @@ interface SidebarProps {
 }
 
 /* ---- Logo ---- */
-const Logo = ({ size = 20 }: { size?: number }) => (
-  <img src={logoUrl} width={size} height={size} alt="" draggable={false} className="shrink-0 select-none" style={{ margin: -size * 0.1 }} />
-);
+const Logo = ({ size = 20 }: { size?: number }) => <FlowPlanLogo size={size} />;
 
 /* ---- Date formatting ---- */
 function formatDate(ts: number): string {
@@ -451,7 +449,11 @@ function Sidebar({
         className="flex h-[52px] shrink-0 items-center gap-1 pr-2"
         style={{ paddingLeft: OVERLAY_TITLEBAR ? 84 : 12 }}
       >
-        {!OVERLAY_TITLEBAR && (
+        {OVERLAY_TITLEBAR ? (
+          <span className="ml-1.5 inline-flex" title="FlowPlan" data-tauri-drag-region>
+            <Logo size={20} />
+          </span>
+        ) : (
           <div className="mr-1 flex items-center gap-2">
             <Logo size={18} />
             <span className="text-[13px] font-semibold tracking-[-0.01em] text-white">FlowPlan</span>
