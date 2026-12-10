@@ -48,6 +48,29 @@ function mutationHeaders(
 }
 
 /** A problem found while the app started (corrupt state file, busy MCP port). */
+export interface UpdateInfo {
+  version: string;
+  currentVersion: string;
+  notes: string | null;
+}
+
+/** A newer release, or null when there is none or the check failed. */
+export async function checkForUpdate(): Promise<UpdateInfo | null> {
+  if (!isTauriRuntime()) return null;
+  return (await invoke<UpdateInfo | null>("check_for_update")) ?? null;
+}
+
+/** Downloads and installs the update, then restarts the app. Rejects with a message on failure. */
+export async function installUpdate(): Promise<void> {
+  await invoke("install_update");
+}
+
+/** How many agent terminals are running; they stop when the app restarts. */
+export async function liveSessionCount(): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>("live_session_count");
+}
+
 export async function takeStartupWarning(): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   return (await invoke<string | null>("take_startup_warning")) ?? null;
