@@ -20,6 +20,15 @@ Map the request as a **design tree**: every decision branches into the decisions
 - Decide what does not change the plan yourself and state it as an assumption instead of asking.
 - A question whose answer depends on another question still open in this round belongs to a later round.
 - "I don't know" and "you decide" are answers: take your recommendation, mark it as an assumption in the brief, and move on.
+- Some decisions can't be settled by talking: how a screen looks or feels, a layout, an animation, the flow of an interaction, copy in its place on the page. Asked in words, they get a guess the user regrets when they see it. Don't put them as questions; mark them for a prototype in the round instead, and they stay open until it is built:
+
+  ```
+  🧪 **Prototype - Card layout**: Dense list or roomy cards is easier to judge on screen than in words.
+
+  ➡️ A throwaway prototype card shows both before the build cards; the cards that depend on it wait for your pick.
+  ```
+
+  If the user would rather you choose, it becomes your recommendation, marked as an assumption.
 
 Format a round exactly like this, in the user's language:
 
@@ -45,7 +54,7 @@ Write a short brief and ask the user to confirm it before you build the plan:
 
 - **Goal**: one or two sentences.
 - **In scope / out of scope**: bullet lists.
-- **Decisions**: what was settled, including your assumptions.
+- **Decisions**: what was settled, including your assumptions, and what a prototype will settle.
 - **Done when**: how the result will be checked.
 
 If the user corrects something, fix the brief and confirm again.
@@ -56,8 +65,9 @@ Only after the user confirms the brief. Do not call `create_plan` or `add_cards`
 
 1. Call `create_plan` with the project path, a title that names the outcome, and a description that holds the brief.
 2. Add every card in one `add_cards` call. Each card is one change a reviewer can check in a few minutes. Its description says what to do, why, the decisions that apply to it, and how to verify it; name real files and functions. Give file changes as one-line summaries; code comes later if the user asks for it. Link a dependency only where a card needs another's code, decision or answer, and order cards that touch the same file.
-3. Put research or setup first, the changes next, and the tests that prove them last. Cards with no dependency between them can run in parallel; leave them unlinked.
-4. Run `validate_plan` and fix what it reports.
-5. Tell the user the plan is on their screen: how many cards, the order, and the one or two choices most worth their review. Then stop. Do not run cards until the user asks.
+3. Each decision left for a prototype gets its own card before the cards that need it: title it "Prototype: …", have it build two or three variants somewhere throwaway (a scratch route, page or story, never the product code) and end by showing them to the user and recording the pick in its summary. Link the cards that depend on the pick to it, with the reason "needs the chosen design".
+4. Put research or setup first, the changes next, and the tests that prove them last. Cards with no dependency between them can run in parallel; leave them unlinked.
+5. Run `validate_plan` and fix what it reports.
+6. Tell the user the plan is on their screen: how many cards, the order, and the one or two choices most worth their review. Then stop. Do not run cards until the user asks.
 
 `flowplan://guide/planning` and `flowplan://example/plan` have more detail and a full example.

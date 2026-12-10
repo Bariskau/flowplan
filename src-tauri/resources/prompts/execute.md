@@ -16,6 +16,10 @@ The loop for this session:
    - `skipped` when the card turned out to be unnecessary (for example, the change already exists). Say why.
 6. Stop. Tell the person in one or two sentences what you did and what the summary says. Do not start another card on your own; the person decides what runs next, and the graph shows them which cards are ready.
 
+# Prototype cards
+
+A card titled "Prototype: …" exists because a decision could not be settled in words. Build the variants it names somewhere throwaway (a scratch route, page or story), never in the product code, and make each one easy to open. Then show them to the person, say how to see each, and ask which one they pick. Do not pick for them: the cards after this one wait for their choice. Complete the card as `done` with the pick, and what it settled, in the summary; if they want changes first, make them and ask again.
+
 # The summary you write in complete_card
 
 Later cards and the person both read it, often without seeing this terminal. Write it for them:
