@@ -300,7 +300,7 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
       </div>
 
       {/* Header: the chat's agent, or the card run being watched */}
-      <div className="flex h-[52px] shrink-0 items-center gap-1 pl-3 pr-2" data-tauri-drag-region="deep">
+      <div className="flex h-[52px] shrink-0 items-center gap-1 pl-3 pr-2" data-tauri-drag-region="deep" data-titlebar>
         {active && active !== chat ? (
           <>
             <button

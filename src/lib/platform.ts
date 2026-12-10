@@ -6,3 +6,6 @@ export const IS_DESKTOP = typeof window !== "undefined" && "__TAURI_INTERNALS__"
 
 /** The title bar is drawn by the page only in the macOS desktop app. */
 export const OVERLAY_TITLEBAR = IS_MAC && IS_DESKTOP;
+
+/** The page draws the whole title bar, window buttons included (no native frame): Linux and Windows. */
+export const CUSTOM_CHROME = IS_DESKTOP && !IS_MAC;

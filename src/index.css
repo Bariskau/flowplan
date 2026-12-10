@@ -1360,3 +1360,31 @@ mark.fp-word-removed {
 .fp-bright-dots--on { opacity: 0.85; transition-duration: 0.25s; }
 .fp-bright-dots--slow { transition: opacity 1.1s cubic-bezier(0.32, 0.72, 0, 1); }
 @media (prefers-reduced-motion: reduce) { .fp-bright-dots { transition: none; } }
+
+/* ── Own title bar (Linux, Windows): window buttons at the top right ── */
+.fp-window-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 80;
+  display: flex;
+  height: 52px;
+  -webkit-app-region: no-drag;
+}
+.fp-wc-btn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 52px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.fp-wc-btn:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.fp-wc-btn:active { background: rgba(255, 255, 255, 0.05); }
+.fp-wc-close:hover { background: #e5484d; color: #fff; }
+/* The rightmost header (toolbar or a docked panel's) leaves room for them. */
+.fp-custom-chrome .fp-main > :last-child [data-titlebar] {
+  padding-right: 140px !important;
+}

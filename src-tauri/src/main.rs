@@ -98,6 +98,7 @@ fn main() {
         .manage(app_state.clone())
         .manage(pty::PtyManager::default())
         .invoke_handler(tauri::generate_handler![
+            app_menu_action,
             commands::get_app_state,
             mcp_settings::get_mcp_settings,
             mcp_settings::set_mcp_settings,
@@ -230,21 +231,13 @@ fn main() {
                 .select_all()
                 .build()?;
             let menu = MenuBuilder::new(app).item(&app_submenu).item(&edit_submenu).build()?;
+            // On Linux the window draws its own title bar (no native frame or
+            // menu bar, like IntelliJ); these items live in the app menu there.
+            #[cfg(target_os = "macos")]
             app.set_menu(menu)?;
-            app.on_menu_event(move |app, event| {
-                if event.id() == MENU_ABOUT {
-                    let version = app.package_info().version.to_string();
-                    let year = chrono::Utc::now().format("%Y");
-                    show_dialog(app, "About FlowPlan", &format!("v{version}\n\nA visual plan board for AI coding agents.\n\n© {year} Barış Özer. All rights reserved."));
-                } else if event.id() == "quit" {
-                    request_quit(app);
-                } else if event.id() == MENU_CHECK_FOR_UPDATES {
-                    let handle = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        run_update_check(handle).await;
-                    });
-                }
-            });
+            #[cfg(not(target_os = "macos"))]
+            let _ = menu;
+            app.on_menu_event(move |app, event| run_menu_action(app, event.id().as_ref()));
 
             match server::bind_listener() {
                 Ok(listener) => {
@@ -314,6 +307,28 @@ fn main() {
         }
         _ => {}
     });
+}
+
+/// The app menu's actions, from the macOS menu bar or the in-window menu elsewhere.
+fn run_menu_action<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) {
+    if id == MENU_ABOUT {
+        let version = app.package_info().version.to_string();
+        let year = chrono::Utc::now().format("%Y");
+        show_dialog(app, "About FlowPlan", &format!("v{version}\n\nA visual plan board for AI coding agents.\n\n© {year} Barış Özer. All rights reserved."));
+    } else if id == "quit" {
+        request_quit(app);
+    } else if id == MENU_CHECK_FOR_UPDATES {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            run_update_check(handle).await;
+        });
+    }
+}
+
+/// The in-window app menu (Linux, Windows): About, Check for Updates, Quit.
+#[tauri::command]
+fn app_menu_action(app: tauri::AppHandle, id: String) {
+    run_menu_action(&app, &id);
 }
 
 /// Quits now, or asks the window to confirm when terminals are running.

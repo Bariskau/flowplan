@@ -31,8 +31,10 @@ import {
   PencilSimple,
   SidebarSimple,
   ChatCircleText,
+  CaretDown,
 } from "@phosphor-icons/react";
-import { OVERLAY_TITLEBAR } from "../lib/platform";
+import { IS_DESKTOP, OVERLAY_TITLEBAR } from "../lib/platform";
+import { invoke } from "@tauri-apps/api/core";
 import FlowPlanLogo from "./ui/FlowPlanLogo";
 
 interface SidebarProps {
@@ -453,6 +455,25 @@ function Sidebar({
           <span className="ml-1.5 inline-flex" title="FlowPlan" data-tauri-drag-region>
             <Logo size={20} />
           </span>
+        ) : IS_DESKTOP ? (
+          // No native menu bar here: the app menu sits on the logo, like IntelliJ's.
+          <DropdownMenu
+            trigger={
+              <button
+                type="button"
+                className="mr-1 inline-flex h-8 items-center gap-2 rounded-[9px] border-none bg-transparent pl-1.5 pr-2 transition-colors hover:bg-white/[0.07]"
+                title="FlowPlan menu"
+              >
+                <Logo size={18} />
+                <span className="text-[13px] font-semibold tracking-[-0.01em] text-white">FlowPlan</span>
+                <CaretDown size={10} weight="bold" className="text-white/45" />
+              </button>
+            }
+          >
+            <DropdownItem label="About FlowPlan" onClick={() => void invoke("app_menu_action", { id: "about" })} />
+            <DropdownItem label="Check for Updates…" onClick={() => void invoke("app_menu_action", { id: "check_for_updates" })} />
+            <DropdownItem label="Quit" onClick={() => void invoke("app_menu_action", { id: "quit" })} />
+          </DropdownMenu>
         ) : (
           <div className="mr-1 flex items-center gap-2">
             <Logo size={18} />

@@ -396,7 +396,7 @@ function DetailDrawer({
         style={{ background: TYPE_GRADIENT[activeType] || TYPE_GRADIENT.edit }}
       />
       {/* ---- Header ---- */}
-      <div className="p-3 flex items-center gap-2 border-b border-fp-border shrink-0">
+      <div className="p-3 flex items-center gap-2 border-b border-fp-border shrink-0" data-tauri-drag-region="deep" data-titlebar>
         <Chip variant={TYPE_CHIP[card.type] || "default"} size="sm" icon={typeIcon(card.type)}>
           {tc.l}
         </Chip>

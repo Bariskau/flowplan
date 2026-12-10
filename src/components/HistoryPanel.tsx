@@ -284,7 +284,7 @@ function HistoryPanel({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-[52px] shrink-0 items-center gap-2 pl-4 pr-2" data-tauri-drag-region="deep">
+      <div className="flex h-[52px] shrink-0 items-center gap-2 pl-4 pr-2" data-tauri-drag-region="deep" data-titlebar>
         <div className="min-w-0 flex-1">
           <div className="text-[14px] font-semibold tracking-[-0.01em] text-white">History</div>
         </div>

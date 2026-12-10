@@ -267,7 +267,7 @@ export default function CardCompare({ before, after, label, allCards, onClose, o
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex shrink-0 items-start gap-3 border-b border-white/[0.06] px-5 pb-3.5 pt-4">
+      <header className="flex shrink-0 items-start gap-3 border-b border-white/[0.06] px-5 pb-3.5 pt-4" data-tauri-drag-region="deep" data-titlebar>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <Chip variant={TYPE_CHIP[card.type] || "default"} size="sm" icon={typeIcon(card.type)}>

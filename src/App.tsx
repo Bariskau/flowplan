@@ -48,7 +48,8 @@ import CollabCursorLayer from "./components/CollabCursorLayer";
 import Button from "./components/ui/Button";
 import ConfirmDialog from "./components/ui/ConfirmDialog";
 import TerminalPanel, { TOOL_LABEL } from "./components/TerminalPanel";
-import { OVERLAY_TITLEBAR } from "./lib/platform";
+import { CUSTOM_CHROME, OVERLAY_TITLEBAR } from "./lib/platform";
+import WindowControls from "./components/ui/WindowControls";
 import { Sheet } from "./components/ui/Sheet";
 import { SidebarSimple } from "@phosphor-icons/react";
 import { RunSection, usePlanRun, useRunFlow } from "./components/RunFlow";
@@ -2609,6 +2610,7 @@ export default function App() {
 
   return (
     <div className={`fp-shell font-sans text-fp-text ${sidebarResizing ? "cursor-col-resize select-none" : ""}`}>
+      {CUSTOM_CHROME && <WindowControls />}
       <aside
         className="fp-sidebar"
         style={{ width: sidebarCollapsed ? 0 : sidebarWidth, transition: sidebarResizing ? "none" : undefined }}
@@ -2752,6 +2754,7 @@ export default function App() {
           <header
             className="fp-titlebar"
             data-tauri-drag-region="deep"
+            data-titlebar
             style={{ paddingLeft: sidebarCollapsed && OVERLAY_TITLEBAR ? 84 : 12 }}
           >
         {sidebarCollapsed && (

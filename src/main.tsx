@@ -5,10 +5,11 @@ import "./index.css";
 import "./lib/hljs-theme.css";
 import "@fontsource-variable/jetbrains-mono/wght.css";
 
-import { OVERLAY_TITLEBAR } from "./lib/platform";
+import { CUSTOM_CHROME, OVERLAY_TITLEBAR } from "./lib/platform";
 
 // On macOS the window is transparent and the sidebar shows the system's sidebar material.
 if (OVERLAY_TITLEBAR) document.documentElement.classList.add("fp-vibrancy");
+if (CUSTOM_CHROME) document.documentElement.classList.add("fp-custom-chrome");
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
