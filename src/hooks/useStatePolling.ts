@@ -85,6 +85,7 @@ type StatePollingInputs = {
  * local write keep the local copy. Returns `pollNow` to poll at once.
  */
 export function useStatePolling(inputs: StatePollingInputs) {
+  const openedOnceRef = useRef(false);
   const inputsRef = useRef(inputs);
   inputsRef.current = inputs;
   const pollNowRef = useRef<() => void>(() => {});
@@ -183,9 +184,15 @@ export function useStatePolling(inputs: StatePollingInputs) {
         setPositions((prev) => mergePositions(prev, adjustedPositions));
 
         setConnected(true);
+        // The first plan opens on launch, and another one takes the place of
+        // a plan that is gone. No plan at all after that is the start screen
+        // ("What should we plan?"), which the person opened on purpose.
         const currentId = activePlanIdRef.current;
+        const firstLoad = !openedOnceRef.current;
+        openedOnceRef.current = true;
         if (adjustedPlans.length) {
-          if (!currentId || !adjustedPlans.some((p) => p.id === currentId)) setActivePlanId(adjustedPlans[0].id);
+          const missing = currentId ? !adjustedPlans.some((p) => p.id === currentId) : firstLoad;
+          if (missing) setActivePlanId(adjustedPlans[0].id);
         } else {
           setActivePlanId(null);
         }

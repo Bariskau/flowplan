@@ -8,6 +8,28 @@ const HOST_GRACE_MS = 10_000;
 const MAX_FAILED_JOIN_ATTEMPTS = 5;
 const FAILED_JOIN_BLOCK_MS = 60_000;
 const FAILED_JOIN_WINDOW_MS = 60_000;
+const FAILED_JOIN_KEY_PREFIX = "failed-join:";
+const RATE_LIMIT_PER_SEC = 50;
+const RATE_LIMIT_BURST = 100;
+const RESUME_TOKEN_MAX_LEN = 128;
+// How long a departed session's resume token keeps its sessionId reserved.
+const SESSION_RESERVATION_MS = HOST_GRACE_MS;
+
+function createResumeToken() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+function tokensMatch(expected, provided) {
+  if (typeof expected !== "string" || typeof provided !== "string") return false;
+  if (!expected || expected.length !== provided.length) return false;
+  let diff = 0;
+  for (let index = 0; index < expected.length; index += 1) {
+    diff |= expected.charCodeAt(index) ^ provided.charCodeAt(index);
+  }
+  return diff === 0;
+}
 
 function normalizeText(value, maxLen) {
   return String(value ?? "")
@@ -83,16 +105,28 @@ function buildParticipant(query, now) {
   };
 }
 
-function buildAttachment(roomId, joinSecret, participant) {
+function buildAttachment(roomId, joinSecret, participant, resumeToken) {
   return {
     roomId,
     joinSecret,
+    resumeToken,
     ...participant,
   };
 }
 
 function isHostReplacement(room, sessionId, role, secret) {
   return role === "host" && room.hostSessionId === sessionId && room.joinSecret === secret;
+}
+
+function publicParticipant(participant) {
+  return {
+    sessionId: participant.sessionId,
+    userId: participant.userId,
+    username: participant.username,
+    avatarSeed: participant.avatarSeed,
+    isHost: participant.isHost,
+    joinedAt: participant.joinedAt,
+  };
 }
 
 function isValidAttachment(value) {
@@ -117,7 +151,8 @@ function isValidRoomMeta(value) {
     typeof value.roomId === "string" &&
     typeof value.joinSecret === "string" &&
     typeof value.hostSessionId === "string" &&
-    typeof value.hostDisconnectedAt === "number"
+    typeof value.hostDisconnectedAt === "number" &&
+    (value.hostResumeToken === undefined || typeof value.hostResumeToken === "string")
   );
 }
 
@@ -162,8 +197,15 @@ export class SignalRoom extends DurableObject {
     this.joinSecret = "";
     this.hostSessionId = "";
     this.hostDisconnectedAt = 0;
+    this.hostResumeToken = "";
     this.participants = new Map();
     this.sockets = new Map();
+    // sessionId -> resume token of live sessions (also kept in socket attachments).
+    this.resumeTokens = new Map();
+    // sessionId -> { token, until } for sessions that dropped recently.
+    this.reservedSessions = new Map();
+    // sessionId -> { tokens, updatedAt } token bucket per connection.
+    this.rateBuckets = new Map();
     this.presenceTimer = null;
     this.ctx.blockConcurrencyWhile(async () => {
       await this.restoreState();
@@ -177,6 +219,7 @@ export class SignalRoom extends DurableObject {
       this.joinSecret = persistedMeta.joinSecret;
       this.hostSessionId = persistedMeta.hostSessionId;
       this.hostDisconnectedAt = persistedMeta.hostDisconnectedAt;
+      this.hostResumeToken = persistedMeta.hostResumeToken ?? "";
     }
     this.restoreFromSockets();
     if (this.sockets.size === 0) {
@@ -184,8 +227,10 @@ export class SignalRoom extends DurableObject {
       this.joinSecret = "";
       this.hostSessionId = "";
       this.hostDisconnectedAt = 0;
+      this.hostResumeToken = "";
       await this.clearRoomMeta();
       await this.clearRoomAlarm();
+      await this.clearAllFailedJoinState();
       return;
     }
     if (this.hostSessionId && this.sockets.has(this.hostSessionId)) {
@@ -200,6 +245,7 @@ export class SignalRoom extends DurableObject {
   restoreFromSockets() {
     this.participants.clear();
     this.sockets.clear();
+    this.resumeTokens.clear();
 
     for (const ws of this.ctx.getWebSockets()) {
       const attachment = ws.deserializeAttachment();
@@ -210,17 +256,16 @@ export class SignalRoom extends DurableObject {
       if (attachment.isHost) {
         this.hostSessionId = attachment.sessionId;
         this.hostDisconnectedAt = 0;
+        if (typeof attachment.resumeToken === "string") {
+          this.hostResumeToken = attachment.resumeToken;
+        }
       }
 
-      this.participants.set(attachment.sessionId, {
-        sessionId: attachment.sessionId,
-        userId: attachment.userId,
-        username: attachment.username,
-        avatarSeed: attachment.avatarSeed,
-        isHost: attachment.isHost,
-        joinedAt: attachment.joinedAt,
-      });
+      this.participants.set(attachment.sessionId, publicParticipant(attachment));
       this.sockets.set(attachment.sessionId, ws);
+      if (typeof attachment.resumeToken === "string" && attachment.resumeToken) {
+        this.resumeTokens.set(attachment.sessionId, attachment.resumeToken);
+      }
     }
   }
 
@@ -230,6 +275,7 @@ export class SignalRoom extends DurableObject {
       joinSecret: this.joinSecret,
       hostSessionId: this.hostSessionId,
       hostDisconnectedAt: this.hostDisconnectedAt,
+      hostResumeToken: this.hostResumeToken,
     });
   }
 
@@ -269,12 +315,13 @@ export class SignalRoom extends DurableObject {
   }
 
   failedJoinStorageKey(clientKey) {
-    return `failed-join:${clientKey}`;
+    return `${FAILED_JOIN_KEY_PREFIX}${clientKey}`;
   }
 
-  async getFailedJoinState(clientKey) {
+  async getFailedJoinState(clientKey, now = Date.now()) {
     if (!clientKey) return null;
-    const value = await this.ctx.storage.get(this.failedJoinStorageKey(clientKey));
+    const key = this.failedJoinStorageKey(clientKey);
+    const value = await this.ctx.storage.get(key);
     if (!value || typeof value !== "object") return null;
     const candidate = value;
     if (
@@ -282,9 +329,25 @@ export class SignalRoom extends DurableObject {
       typeof candidate.firstFailedAt !== "number" ||
       typeof candidate.blockedUntil !== "number"
     ) {
+      await this.ctx.storage.delete(key);
+      return null;
+    }
+    // TTL: once the counting window and any block have both passed, the entry is stale.
+    const expiresAt = Math.max(candidate.firstFailedAt + FAILED_JOIN_WINDOW_MS, candidate.blockedUntil);
+    if (now >= expiresAt) {
+      await this.ctx.storage.delete(key);
       return null;
     }
     return candidate;
+  }
+
+  async clearAllFailedJoinState() {
+    const entries = await this.ctx.storage.list({ prefix: FAILED_JOIN_KEY_PREFIX });
+    const keys = [...entries.keys()];
+    // storage.delete accepts at most 128 keys per call.
+    for (let index = 0; index < keys.length; index += 128) {
+      await this.ctx.storage.delete(keys.slice(index, index + 128));
+    }
   }
 
   async clearFailedJoinState(clientKey) {
@@ -294,7 +357,7 @@ export class SignalRoom extends DurableObject {
 
   async recordFailedJoin(clientKey, now) {
     if (!clientKey) return;
-    const previous = (await this.getFailedJoinState(clientKey)) ?? {
+    const previous = (await this.getFailedJoinState(clientKey, now)) ?? {
       count: 0,
       firstFailedAt: now,
       blockedUntil: 0,
@@ -323,6 +386,7 @@ export class SignalRoom extends DurableObject {
     const userId = normalizeText(url.searchParams.get("userId"), 96);
     const username = normalizeText(url.searchParams.get("username"), 32);
     const avatarSeed = normalizeText(url.searchParams.get("avatarSeed"), 96);
+    const providedResumeToken = String(url.searchParams.get("resumeToken") ?? "").slice(0, RESUME_TOKEN_MAX_LEN);
     const attemptKey = clientAttemptKey(request);
     const now = Date.now();
 
@@ -343,7 +407,7 @@ export class SignalRoom extends DurableObject {
     }
 
     if (role === "join") {
-      const failedJoinState = await this.getFailedJoinState(attemptKey);
+      const failedJoinState = await this.getFailedJoinState(attemptKey, now);
       if (failedJoinState?.blockedUntil && failedJoinState.blockedUntil > now) {
         return createErrorWebSocket("Too many failed join attempts. Try again in a minute.");
       }
@@ -351,6 +415,21 @@ export class SignalRoom extends DurableObject {
 
     const replacingExistingSession = this.participants.has(sessionId);
     const replacingHost = isHostReplacement(this, sessionId, role, secret);
+
+    // Reusing a sessionId (live, recently dropped, or the host slot) needs that
+    // session's private resume token. sessionIds are public via presence.
+    const expectedResumeToken = this.expectedResumeToken(sessionId, now);
+    if (expectedResumeToken !== null) {
+      if (!tokensMatch(expectedResumeToken, providedResumeToken)) {
+        await this.recordFailedJoin(attemptKey, now);
+        return createErrorWebSocket("Session is already in use");
+      }
+      const existing = this.participants.get(sessionId);
+      const wasHost = existing ? existing.isHost : sessionId === this.hostSessionId;
+      if (wasHost !== (role === "host")) {
+        return createErrorWebSocket("Session role mismatch");
+      }
+    }
 
     if (role === "host") {
       if ((this.participants.size > 0 || this.hostSessionId) && !replacingHost) {
@@ -386,7 +465,8 @@ export class SignalRoom extends DurableObject {
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
-    const attachment = buildAttachment(roomId, secret, participant);
+    const resumeToken = createResumeToken();
+    const attachment = buildAttachment(roomId, secret, participant, resumeToken);
 
     if (replacingExistingSession) {
       this.replaceSession(sessionId);
@@ -406,18 +486,26 @@ export class SignalRoom extends DurableObject {
         this.notifyHostReconnected();
       }
     }
+    if (participant.isHost) {
+      this.hostResumeToken = resumeToken;
+    }
     this.participants.set(participant.sessionId, participant);
     this.sockets.set(participant.sessionId, server);
+    this.resumeTokens.set(participant.sessionId, resumeToken);
+    this.reservedSessions.delete(participant.sessionId);
+    this.rateBuckets.delete(participant.sessionId);
     if (role === "join") {
       await this.clearFailedJoinState(attemptKey);
     }
     void this.persistRoomMeta();
 
+    // The resume token goes only to its own client; presence never carries it.
     this.sendTo(participant.sessionId, {
       kind: "ready",
       roomId,
       sessionId,
       role,
+      resumeToken,
     });
     this.schedulePresenceBroadcast();
 
@@ -427,9 +515,49 @@ export class SignalRoom extends DurableObject {
     });
   }
 
+  expectedResumeToken(sessionId, now) {
+    if (this.participants.has(sessionId)) {
+      return this.resumeTokens.get(sessionId) ?? "";
+    }
+    if (sessionId === this.hostSessionId) {
+      return this.hostResumeToken || "";
+    }
+    const reservation = this.reservedSessions.get(sessionId);
+    if (reservation) {
+      if (reservation.until > now) return reservation.token;
+      this.reservedSessions.delete(sessionId);
+    }
+    return null;
+  }
+
+  consumeRateToken(sessionId, now) {
+    const bucket = this.rateBuckets.get(sessionId) ?? { tokens: RATE_LIMIT_BURST, updatedAt: now };
+    const elapsedSec = Math.max(0, now - bucket.updatedAt) / 1000;
+    bucket.tokens = Math.min(RATE_LIMIT_BURST, bucket.tokens + elapsedSec * RATE_LIMIT_PER_SEC);
+    bucket.updatedAt = now;
+    this.rateBuckets.set(sessionId, bucket);
+    if (bucket.tokens < 1) return false;
+    bucket.tokens -= 1;
+    return true;
+  }
+
   webSocketMessage(ws, message) {
     const attachment = this.getAttachment(ws);
     if (!attachment) return;
+    // Ignore stragglers from a socket that was already replaced.
+    if (this.sockets.get(attachment.sessionId) !== ws) return;
+
+    if (!this.consumeRateToken(attachment.sessionId, Date.now())) {
+      this.sendTo(attachment.sessionId, {
+        kind: "error",
+        message: "Signal rate limit exceeded",
+      });
+      try {
+        ws.close(1008, "Signal rate limit exceeded");
+      } catch {}
+      this.cleanupConnection(attachment.sessionId);
+      return;
+    }
 
     if (messageSizeBytes(message) > MAX_SIGNAL_MESSAGE_BYTES) {
       this.sendTo(attachment.sessionId, {
@@ -498,12 +626,14 @@ export class SignalRoom extends DurableObject {
   webSocketClose(ws) {
     const attachment = this.getAttachment(ws);
     if (!attachment) return;
+    if (this.sockets.get(attachment.sessionId) !== ws) return;
     this.cleanupConnection(attachment.sessionId);
   }
 
   webSocketError(ws) {
     const attachment = this.getAttachment(ws);
     if (!attachment) return;
+    if (this.sockets.get(attachment.sessionId) !== ws) return;
     this.cleanupConnection(attachment.sessionId);
     try {
       ws.close(1011, "Signal websocket error");
@@ -566,7 +696,7 @@ export class SignalRoom extends DurableObject {
       kind: "presence",
       roomId: this.roomId,
       hostSessionId: this.hostSessionId,
-      participants: sortParticipants(this.participants.values()),
+      participants: sortParticipants([...this.participants.values()].map(publicParticipant)),
     });
   }
 
@@ -574,6 +704,8 @@ export class SignalRoom extends DurableObject {
     const socket = this.sockets.get(sessionId);
     this.sockets.delete(sessionId);
     this.participants.delete(sessionId);
+    this.resumeTokens.delete(sessionId);
+    this.rateBuckets.delete(sessionId);
     try {
       socket?.close(1012, "Session replaced");
     } catch {}
@@ -585,8 +717,18 @@ export class SignalRoom extends DurableObject {
     }
 
     const wasHost = sessionId === this.hostSessionId;
+    const resumeToken = this.resumeTokens.get(sessionId);
     this.participants.delete(sessionId);
     this.sockets.delete(sessionId);
+    this.resumeTokens.delete(sessionId);
+    this.rateBuckets.delete(sessionId);
+    if (resumeToken && !wasHost) {
+      // Keep the sessionId reserved so only its owner can reconnect with it.
+      this.reservedSessions.set(sessionId, {
+        token: resumeToken,
+        until: Date.now() + SESSION_RESERVATION_MS,
+      });
+    }
 
     if (wasHost && this.participants.size > 0) {
       this.hostDisconnectedAt = Date.now();
@@ -619,10 +761,15 @@ export class SignalRoom extends DurableObject {
     this.joinSecret = "";
     this.hostSessionId = "";
     this.hostDisconnectedAt = 0;
+    this.hostResumeToken = "";
     this.participants.clear();
     this.sockets.clear();
+    this.resumeTokens.clear();
+    this.reservedSessions.clear();
+    this.rateBuckets.clear();
     await this.clearRoomAlarm();
     await this.clearRoomMeta();
+    await this.clearAllFailedJoinState();
 
     const payload = encodeEnvelope({
       kind: "room_closed",

@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useMemo, useState } from "react";
 import { Sheet } from "./ui/Sheet";
 import { Check, Copy, LinkSimple, PlugsConnected, Sparkle, X } from "@phosphor-icons/react";
@@ -104,7 +105,9 @@ export default function ConnectPlanModal({
     onConnect(nextDraft);
   };
 
-  return (
+  // Portalled: an ancestor with backdrop-filter would trap a fixed overlay
+  // inside it and keep its own blur from working.
+  return createPortal(
     <div
       className="fixed inset-0 fp-scrim z-[1000] flex items-center justify-center animate-modal-overlay"
       onClick={onClose}
@@ -295,6 +298,7 @@ export default function ConnectPlanModal({
           </Button>
         </div>
       </Sheet>
-    </div>
+    </div>,
+    document.body,
   );
 }

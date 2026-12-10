@@ -23,7 +23,7 @@ flowchart LR
   T <-.-> P
 ```
 
-- **The signaling server never sees the plan.** It checks the room secret, tells peers about each other and passes their connection offers along. Its whole code is in [`server/src/index.js`](../server/src/index.js).
+- **The signaling server never sees the plan.** It checks the room secret, tells peers about each other and passes their connection offers along. Its whole code is in [`server/src/index.js`](../server/src/index.js); [`server/README.md`](../server/README.md) covers running and deploying it.
 - **The plan travels peer to peer** over an encrypted WebRTC data channel. Guests connect to the host, and the host relays each guest's edits to the others.
 - **STUN** lets two machines learn their public addresses so they can connect directly. Free public STUN servers are set by default.
 - **TURN** relays the traffic when no direct path exists (strict company NATs, some mobile networks). You only need it when peers fail to connect; it does see encrypted traffic pass through.

@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useEffect, useRef, type ReactNode } from "react";
 import Button from "./Button";
 
@@ -35,7 +36,9 @@ export default function ConfirmDialog({ title, children, actions, cancelLabel = 
 
   const [main, ...others] = actions;
 
-  return (
+  // Portalled: an ancestor with backdrop-filter would trap a fixed overlay
+  // inside it and keep its own blur from working.
+  return createPortal(
     <div className="fixed inset-0 z-[1100] flex items-center justify-center fp-scrim animate-modal-overlay" onClick={onCancel} role="presentation">
       <div
         role="alertdialog"
@@ -70,6 +73,7 @@ export default function ConfirmDialog({ title, children, actions, cancelLabel = 
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

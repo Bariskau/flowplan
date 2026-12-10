@@ -13,6 +13,7 @@ type SignalEnvelope =
       roomId: string;
       sessionId: string;
       role: "host" | "join";
+      resumeToken?: string;
     }
   | {
       kind: "pong";
@@ -101,7 +102,7 @@ type Options = {
   onError?: (message: string) => void;
 };
 
-function signalUrlForSession(session: CollabSession) {
+function signalUrlForSession(session: CollabSession, resumeToken: string | null) {
   const url = new URL(session.serverUrl);
   if (!url.pathname || url.pathname === "/") {
     url.pathname = "/signal";
@@ -114,6 +115,10 @@ function signalUrlForSession(session: CollabSession) {
   url.searchParams.set("userId", self?.userId ?? "");
   url.searchParams.set("username", self?.username ?? "");
   url.searchParams.set("avatarSeed", self?.avatarSeed ?? "");
+  // Proves ownership of selfSessionId when reconnecting; issued by the server in "ready".
+  if (resumeToken) {
+    url.searchParams.set("resumeToken", resumeToken);
+  }
   return url.toString();
 }
 
@@ -264,6 +269,7 @@ export class FlowPlanPeerSession {
   private readonly pendingIceTimers = new Map<string, number>();
   private ws: WebSocket | null = null;
   private hostSessionId: string | null = null;
+  private resumeToken: string | null = null;
   private destroyed = false;
   private roomClosed = false;
   private reconnectAttempts = 0;
@@ -300,7 +306,7 @@ export class FlowPlanPeerSession {
     this.updateTransportState({
       signal: this.reconnectAttempts > 0 ? "reconnecting" : "connecting",
     });
-    const ws = new WebSocket(signalUrlForSession(this.session));
+    const ws = new WebSocket(signalUrlForSession(this.session, this.resumeToken));
     this.ws = ws;
 
     ws.onopen = () => {
@@ -421,6 +427,9 @@ export class FlowPlanPeerSession {
   private handleSignalEnvelope(message: SignalEnvelope) {
     switch (message.kind) {
       case "ready":
+        if (typeof message.resumeToken === "string" && message.resumeToken) {
+          this.resumeToken = message.resumeToken;
+        }
         return;
       case "pong":
         this.clearHeartbeatTimeout();

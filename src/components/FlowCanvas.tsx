@@ -16,6 +16,7 @@ import {
   type Edge,
   type Connection,
   type OnSelectionChangeParams,
+  type NodeChange,
 } from "@xyflow/react";
 import {
   Plus,
@@ -30,7 +31,7 @@ import { toPng } from "html-to-image";
 import type { Card, DependencyKind, FileChange } from "../types";
 import { DEPENDENCY_KIND_LABEL, blockingDependencies, criticalPathEdges, dependencyKind } from "../lib/dependencies";
 import { formatCardRef } from "../lib/refs";
-import CardNode, { type CardNodeData } from "./CardNode";
+import CardNode, { CH as CARD_MIN_HEIGHT, type CardNodeData } from "./CardNode";
 
 
 /** Width of the sidebar lying over the canvas, from the shell's variable. */
@@ -187,9 +188,9 @@ function DotGlow() {
 }
 
 const CW = 272;
-const CH = 154;
 const GX = 60;
-const GY = 32;
+/** The space between two cards stacked in a column. */
+const GY = 28;
 type FlowNode = Node<CardNodeData, "card">;
 type FlowViewport = { x: number; y: number; zoom: number };
 
@@ -325,7 +326,12 @@ function isNodePositionEqual(
   return prev.x === next.x && prev.y === next.y;
 }
 
-function computeLayout(cards: Card[]): Record<string, { x: number; y: number }> {
+/**
+ * Columns by dependency depth, each stacked and centred. Cards grow with
+ * their title, description and files, so a column is stacked by each card's
+ * measured height; one not drawn yet counts as the shortest card.
+ */
+function computeLayout(cards: Card[], heights: Record<string, number>): Record<string, { x: number; y: number }> {
   const cols: Record<string, number> = {};
   const vis = new Set<string>();
 
@@ -363,10 +369,12 @@ function computeLayout(cards: Card[]): Record<string, { x: number; y: number }> 
     .sort((a, b) => +a - +b)
     .forEach((c) => {
       const ids = groups[+c];
-      const totalHeight = ids.length * CH + (ids.length - 1) * GY;
-      const startY = -totalHeight / 2;
-      ids.forEach((id, i) => {
-        positions[id] = { x: +c * (CW + GX), y: startY + i * (CH + GY) };
+      const heightOf = (id: string) => heights[id] ?? CARD_MIN_HEIGHT;
+      const totalHeight = ids.reduce((sum, id) => sum + heightOf(id), 0) + (ids.length - 1) * GY;
+      let y = -totalHeight / 2;
+      ids.forEach((id) => {
+        positions[id] = { x: +c * (CW + GX), y: Math.round(y) };
+        y += heightOf(id) + GY;
       });
     });
 
@@ -465,7 +473,9 @@ function FlowCanvasInner({
     bottom?: number;
   } | null>(null);
 
-  const autoLayout = useMemo(() => computeLayout(cards), [cards]);
+  // Each card's drawn height, from React Flow's measurements.
+  const [cardHeights, setCardHeights] = useState<Record<string, number>>({});
+  const autoLayout = useMemo(() => computeLayout(cards, cardHeights), [cards, cardHeights]);
 
   const initialNodes = useMemo<FlowNode[]>(() => {
     const finished = new Set(
@@ -515,7 +525,21 @@ function FlowCanvasInner({
   const [hoveredEdge, setHoveredEdge] = useState<string | null>(null);
   const initialEdges = useMemo(() => cardsToEdges(cards, hoveredEdge), [cards, hoveredEdge]);
 
-  const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(initialNodes);
+  const [nodes, setNodes, applyNodeChanges] = useNodesState<FlowNode>(initialNodes);
+  const onNodesChange = useCallback(
+    (changes: NodeChange<FlowNode>[]) => {
+      applyNodeChanges(changes);
+      const measured: Record<string, number> = {};
+      for (const change of changes) {
+        if (change.type === "dimensions" && change.dimensions) measured[change.id] = Math.ceil(change.dimensions.height);
+      }
+      if (Object.keys(measured).length === 0) return;
+      setCardHeights((prev) =>
+        Object.entries(measured).some(([id, height]) => Math.abs((prev[id] ?? 0) - height) > 1) ? { ...prev, ...measured } : prev,
+      );
+    },
+    [applyNodeChanges],
+  );
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
   const prevCardIdsRef = useRef<string>("");
 

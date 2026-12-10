@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Sheet } from "./ui/Sheet";
 import { ArrowsClockwise, Check, CheckCircle, X, UserCircle, Robot, UsersThree, ArrowSquareOut, CircleNotch, Plugs, PlugsConnected, WarningCircle } from "@phosphor-icons/react";
@@ -426,7 +427,9 @@ export default function SettingsModal({ profile, onClose, onSave, onOpenTerminal
 
   const previewName = sanitizeUsername(username) || "FlowPlan";
 
-  return (
+  // Portalled: an ancestor with backdrop-filter would trap a fixed overlay
+  // inside it and keep its own blur from working.
+  return createPortal(
     <div className="fixed inset-0 fp-scrim z-[1000] flex items-center justify-center animate-modal-overlay" onClick={onClose}>
       <Sheet
         role="dialog"
@@ -710,6 +713,7 @@ export default function SettingsModal({ profile, onClose, onSave, onOpenTerminal
           </footer>
         </div>
       </Sheet>
-    </div>
+    </div>,
+    document.body,
   );
 }
