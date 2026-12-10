@@ -710,10 +710,10 @@ function FlowCanvasInner({
       {readOnlyLabel && (
         // Below the toolbar, which floats over the top of the canvas.
         <div className="pointer-events-none absolute left-1/2 top-[64px] z-[5] -translate-x-1/2 animate-zoom-in">
-          <Sheet className="inline-flex h-7 items-center gap-2 rounded-full px-3 text-[11.5px] font-medium text-white/75">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#b69cff]" aria-hidden />
-            {readOnlyLabel}
-            <span className="text-white/35">· read only</span>
+          <Sheet className="inline-flex h-7 max-w-[calc(100vw-48px)] items-center gap-2 whitespace-nowrap rounded-full px-3 text-[11.5px] font-medium text-white/75">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#b69cff]" aria-hidden />
+            <span className="truncate">{readOnlyLabel}</span>
+            <span className="shrink-0 text-white/35">· read only</span>
           </Sheet>
         </div>
       )}

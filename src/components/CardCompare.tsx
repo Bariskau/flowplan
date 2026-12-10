@@ -22,9 +22,10 @@ interface CardCompareProps {
   onFileClick: (path: string, change: FileChange) => void;
 }
 
-/** The text of a file change as the plan held it, to compare two versions. */
+/** The code of a file change as the plan held it, to compare two versions. An intent has none. */
 function changeText(change: FileChange | undefined): string {
   if (!change) return "";
+  if (changeLevel(change) === "intent") return "";
   if (change.content) return change.content;
   if (change.hunks?.length)
     return change.hunks
@@ -86,7 +87,10 @@ function ListDiff({ before, after, name }: { before: string[]; after: string[]; 
 
 function FileRow({ path, before, after, onOpen }: { path: string; before?: FileChange; after?: FileChange; onOpen: () => void }) {
   const [open, setOpen] = useState(false);
-  const rows = useMemo(() => (open ? diffRows(changeText(before), changeText(after), 2) : []), [open, before, after]);
+  const beforeCode = changeText(before);
+  const afterCode = changeText(after);
+  const hasCode = !!(beforeCode || afterCode);
+  const rows = useMemo(() => (open && hasCode ? diffRows(beforeCode, afterCode, 2) : []), [open, hasCode, beforeCode, afterCode]);
   const state = !before ? "Added" : !after ? "Removed" : "Changed";
   const tone = !before ? "text-[#7ee2a8]" : !after ? "text-[#ff8a80]" : "text-[#ffcf70]";
   const beforeLevel = before ? LEVEL_LABEL[changeLevel(before)] : null;
@@ -100,21 +104,32 @@ function FileRow({ path, before, after, onOpen }: { path: string; before?: FileC
         aria-expanded={open}
         className="flex w-full items-center gap-2 border-none bg-transparent px-3 py-2 text-left hover:bg-white/[0.03]"
       >
-        <CaretRight size={11} weight="bold" className={`shrink-0 text-white/35 transition-transform ${open ? "rotate-90" : ""}`} />
+        <CaretRight size={11} weight="bold" className={`shrink-0 text-white/35 transition-transform duration-150 ${open ? "rotate-90" : ""}`} />
         <span className="min-w-0 flex-1 truncate font-mono text-[12px]">
           <span className="text-white/40">{slash >= 0 ? path.slice(0, slash + 1) : ""}</span>
           <span className="text-white/90">{slash >= 0 ? path.slice(slash + 1) : path}</span>
         </span>
-        <span className={`shrink-0 text-[11px] font-medium ${tone}`}>{state}</span>
-        {beforeLevel && afterLevel && beforeLevel !== afterLevel && (
+        {beforeLevel && afterLevel && beforeLevel !== afterLevel ? (
           <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-white/45">
             {beforeLevel} <ArrowRight size={9} /> <span className="text-white/80">{afterLevel}</span>
           </span>
+        ) : (
+          (afterLevel ?? beforeLevel) && (
+            <span className="shrink-0 rounded-full bg-white/[0.06] px-1.5 py-px text-[10.5px] text-white/50">{afterLevel ?? beforeLevel}</span>
+          )
         )}
+        <span className={`shrink-0 text-[11px] font-medium ${tone}`}>{state}</span>
       </button>
       {(after?.summary || before?.summary) && after?.summary !== before?.summary && (
-        <div className="border-t border-white/[0.04] px-3 py-2">
-          <InlineWords before={before?.summary ?? ""} after={after?.summary ?? ""} />
+        <div className="px-3 pb-2.5 pl-[30px]">
+          {before && after ? (
+            <InlineWords before={before.summary ?? ""} after={after.summary ?? ""} />
+          ) : (
+            // Added or removed whole: plain text, not one long highlight.
+            <div className={!after ? "opacity-50 line-through decoration-white/25" : undefined}>
+              <ClampedMarkdown text={(after ?? before)?.summary ?? ""} lines={4} fontSize={12.5} />
+            </div>
+          )}
         </div>
       )}
       {open && (
@@ -124,12 +139,16 @@ function FileRow({ path, before, after, onOpen }: { path: string; before?: FileC
               <DiffView rows={rows} language={(after ?? before)?.language} />
             </div>
           ) : (
-            <div className="px-3 py-2.5 text-[11.5px] text-white/40">The code is the same; only its details changed.</div>
+            <div className="px-3 py-2.5 text-[11.5px] text-white/40">
+              {hasCode ? "The code is the same; only its details changed." : "No code yet: the card only says what will change."}
+            </div>
           )}
           {after && (
-            <button type="button" onClick={onOpen} className="w-full border-none border-t border-white/[0.04] bg-transparent px-3 py-2 text-left text-[11.5px] text-[#9cc7ff] hover:bg-white/[0.03]">
-              Open the file change
-            </button>
+            <div className="border-t border-white/[0.05] px-3 py-2">
+              <button type="button" onClick={onOpen} className="border-none bg-transparent p-0 text-[11.5px] font-medium text-[#9cc7ff] hover:text-[#c3dcff]">
+                Open the file change
+              </button>
+            </div>
           )}
         </div>
       )}
