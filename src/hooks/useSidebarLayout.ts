@@ -1,10 +1,12 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 const SIDEBAR_MIN = 210;
 const SIDEBAR_MAX = 380;
 const SIDEBAR_DEFAULT = 260;
 const AGENT_MIN = 380;
 const AGENT_DEFAULT = 560;
+/** The canvas never gets narrower than this beside the sidebar and the agent panel. */
+const CANVAS_MIN = 320;
 
 /** The sidebar's width and collapsed state and the agent panel's width, kept across launches. */
 export function useSidebarLayout() {
@@ -19,7 +21,22 @@ export function useSidebarLayout() {
     return Number.isFinite(saved) && saved >= AGENT_MIN ? saved : AGENT_DEFAULT;
   });
 
+  const [agentMaximized, setAgentMaximized] = useState(false);
+  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  // The agent panel lies over the canvas, never over the sidebar: it may take
+  // the window less the sidebar and a working strip of canvas.
+  const agentMaxWidth = Math.max(AGENT_MIN, windowWidth - (sidebarCollapsed ? 0 : sidebarWidth) - CANVAS_MIN);
+  const agentShownWidth = agentMaximized ? agentMaxWidth : Math.min(agentWidth, agentMaxWidth);
+
+  const toggleAgentMaximized = useCallback(() => setAgentMaximized((value) => !value), []);
+
   const setAgentWidth = useCallback((width: number) => {
+    setAgentMaximized(false);
     setAgentWidthState(width);
     localStorage.setItem("flowplan.agent.width", String(width));
   }, []);
@@ -64,7 +81,10 @@ export function useSidebarLayout() {
     sidebarCollapsed,
     sidebarWidth,
     sidebarResizing,
-    agentWidth,
+    agentWidth: agentShownWidth,
+    agentMaxWidth,
+    agentMaximized,
+    toggleAgentMaximized,
     setAgentWidth,
     toggleSidebar,
     startSidebarResize,
