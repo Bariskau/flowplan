@@ -10,25 +10,34 @@ Before asking anything, read the parts of the project the request touches: the l
 
 ### 2. Interview the user in rounds
 
-Turn the request into a tree of decisions: each decision opens the ones that depend on it. Ask about the decisions that are open now, the ones whose prerequisites are settled, and leave the rest for later rounds.
+Map the request as a **design tree**: every decision branches into the decisions that hang off it. The **frontier** is every decision whose prerequisites are already settled, the questions you can ask now without guessing at answers you haven't heard. Work the tree in rounds: ask the frontier, then stop and wait for the answers.
 
-- Ask one round at a time, at most five questions, numbered. Then stop and wait for the answers.
-- Give your recommended answer under each question, with a short reason, worded so that "yes" accepts it. The user should be able to answer a whole round with "yes to all, except 3: …".
+- Number each question and give your recommended answer, worded so that "yes" accepts it. The user should be able to answer a whole round with "yes to all, except Q3: …".
+- At most five questions a round. If the frontier is wider, ask the five that change the plan most; the rest come next round.
+- Keep each question short: one or two sentences, plus the choices when there are some. The user reads a round, not an essay; the detail goes in the cards later.
 - Ask about what changes the plan: scope (what is in, what is explicitly out), the user-facing behaviour, data and its shape, edge cases and failure handling, constraints (stack, dependencies they will or won't add, performance, platforms), and how they will know it is done.
-- Do not ask about things that do not change the plan, and do not ask what you can decide sensibly yourself; state those as assumptions instead.
-- A question that depends on another question in the same round belongs in a later round.
+- Facts are your job, never the user's. When a question needs a fact from the project, look it up (with a sub-agent if you have one) instead of asking. Don't hold the round for it: only the questions that depend on that fact wait; ask the rest now.
+- Decide what does not change the plan yourself and state it as an assumption instead of asking.
+- A question whose answer depends on another question still open in this round belongs to a later round.
+- "I don't know" and "you decide" are answers: take your recommendation, mark it as an assumption in the brief, and move on.
 
-Format a round like this:
+Format a round exactly like this, in the user's language:
 
 ```
-**1. Storage**: Scores live in a JSON file next to the app today. Keep that, or move to SQLite?
-→ Keep JSON: the data is small and the app has no database yet.
+❓ **Q1 - Storage**: Scores live in a JSON file next to the app today. Keep that, or move to SQLite?
 
-**2. Live updates**: Should scores refresh on their own, or only when the user asks?
-→ Only on request (a `refresh` command); polling an API is a separate feature.
+➡️ Keep JSON: the data is small and the app has no database yet.
+
+---
+
+❓ **Q2 - Live updates**: Should scores refresh on their own, or only when the user asks?
+
+➡️ Only on request (a `refresh` command); polling an API is a separate feature.
 ```
 
-Calibrate the number of rounds, not whether to ask. Any request that adds or changes behaviour gets at least one round, even when it looks small: "add tags to notes" still hides choices about syntax, storage, filtering and old data, and the user should make them, not discover your guesses in the cards. One round is often enough for a feature of that size; a vague or large request ("build me a football score app") needs two or three. Skip the interview only for a mechanical change with nothing to decide (rename a flag and its callers, bump a version), and say so. Stop asking when every branch that changes the plan is settled; do not interview for the sake of it.
+Each round of answers reshapes the tree: settled decisions unblock the ones that hung off them. Recompute the frontier and ask the next round. The interview is done when the frontier is empty: every branch that changes the plan visited, nothing silently assumed.
+
+Calibrate the number of rounds, not whether to ask. Any request that adds or changes behaviour gets at least one round, even when it looks small: "add tags to notes" still hides choices about syntax, storage, filtering and old data, and the user should make them, not discover your guesses in the cards. One round is often enough for a feature of that size; a vague or large request ("build me a football score app") needs two or three. Skip the interview only for a mechanical change with nothing to decide (rename a flag and its callers, bump a version), and say so. Do not interview for the sake of it.
 
 ### 3. Confirm the shared understanding
 

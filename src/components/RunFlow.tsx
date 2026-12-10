@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 /**
  * Everything between "Run this card" and a live agent terminal: the checks
  * that come first, the agent picker, and the card's run status in the drawer.
@@ -178,7 +179,9 @@ function RunSheet({
   ].filter(Boolean).length;
   const canRun = !!chosen?.installed;
 
-  return (
+  // Portalled: an ancestor with backdrop-filter would trap a fixed overlay
+  // inside it and keep its own blur from working.
+  return createPortal(
     <div
       className="fixed inset-0 z-[1100] flex items-center justify-center fp-scrim animate-modal-overlay"
       onClick={onCancel}
@@ -377,7 +380,8 @@ function RunSheet({
           </div>
         </div>
       </Sheet>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

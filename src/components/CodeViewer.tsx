@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useEffect, useCallback, useState, useMemo, useRef } from "react";
 import { Sheet } from "./ui/Sheet";
 import { X, Copy, Check, FileCode, FloppyDisk, Warning, ChatCircleText, ArrowRight } from "@phosphor-icons/react";
@@ -165,7 +166,9 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
 
   const typeStyle = TYPE_STYLE[type] ?? TYPE_STYLE.edit;
 
-  return (
+  // Portalled: an ancestor with backdrop-filter would trap a fixed overlay
+  // inside it and keep its own blur from working.
+  return createPortal(
     <div
       onClick={onClose}
       className="fixed inset-0 z-[1000] flex items-center justify-center fp-scrim animate-modal-overlay"
@@ -381,7 +384,8 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
           )}
         </div>
       </Sheet>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
