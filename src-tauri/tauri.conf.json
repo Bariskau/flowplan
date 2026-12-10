@@ -34,7 +34,8 @@
         "object-src": "'none'",
         "base-uri": "'self'",
         "frame-ancestors": "'none'"
-      }
+      },
+      "dangerousDisableAssetCspModification": ["style-src"]
     }
   },
   "plugins": {

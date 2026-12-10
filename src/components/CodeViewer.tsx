@@ -1,5 +1,5 @@
 import { useEffect, useCallback, useState, useMemo, useRef } from "react";
-import { GlassSurface } from "./ui/GlassPanel";
+import { Sheet } from "./ui/Sheet";
 import { X, Copy, Check, FileCode, FloppyDisk, Warning, ChatCircleText, ArrowRight } from "@phosphor-icons/react";
 import type { FileChange, ResolvedChange } from "../types";
 import { highlight } from "../lib/highlight";
@@ -217,7 +217,7 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
       onClick={onClose}
       className="fixed inset-0 z-[1000] flex items-center justify-center fp-scrim animate-modal-overlay"
     >
-      <GlassSurface
+      <Sheet
         onClick={(event) => event.stopPropagation()}
         className="relative flex h-[76vh] max-h-[860px] min-h-[360px] w-[88%] max-w-[940px] flex-col overflow-hidden rounded-[22px] animate-modal-in"
         role="dialog"
@@ -253,7 +253,7 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
             {onSave && activeTab === "proposed" && (dirty || saved) && (
               <Button
-                variant={saved ? "success" : "glassy"}
+                variant={saved ? "success" : "secondary"}
                 size="sm"
                 icon={saved ? <Check size={11} weight="bold" /> : <FloppyDisk size={11} weight="bold" />}
                 onClick={() => void handleSave()}
@@ -397,7 +397,7 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
             </div>
           )}
         </div>
-      </GlassSurface>
+      </Sheet>
     </div>
   );
 }

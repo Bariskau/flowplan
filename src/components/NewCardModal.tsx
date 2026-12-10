@@ -1,24 +1,21 @@
 import React, { useState } from "react";
-import { GlassSurface } from "./ui/GlassPanel";
-import { X, Plus, ChatCircleDots, Folders, Lightning, PencilSimple, CheckCircle } from "@phosphor-icons/react";
+import Modal, { Field } from "./ui/Modal";
+import { Plus, ChatCircleDots, Folders, Lightning, PencilSimple, CheckCircle } from "@phosphor-icons/react";
 import { TC } from "../lib/theme";
 import * as api from "../lib/api";
 import type { Card, Project } from "../types";
 import useEscapeClose from "../hooks/useEscapeClose";
 import Button from "./ui/Button";
-import IconButton from "./ui/IconButton";
-import Chip from "./ui/Chip";
 import SegmentedControl from "./ui/SegmentedControl";
 import { Md } from "../lib/markdown";
-import { TYPE_CHIP, TYPE_GRADIENT } from "../lib/cardTypes";
 import Select from "./ui/Select";
 
 const TYPE_ICON: Record<string, React.ReactNode> = {
-  research: <ChatCircleDots size={12} weight="regular" />,
-  planning: <Folders size={12} weight="regular" />,
-  create: <Lightning size={12} weight="regular" />,
-  edit: <PencilSimple size={12} weight="regular" />,
-  test: <CheckCircle size={12} weight="regular" />,
+  research: <ChatCircleDots size={17} weight="regular" />,
+  planning: <Folders size={17} weight="regular" />,
+  create: <Lightning size={17} weight="regular" />,
+  edit: <PencilSimple size={17} weight="regular" />,
+  test: <CheckCircle size={17} weight="regular" />,
 };
 
 interface NewCardModalProps {
@@ -92,137 +89,108 @@ export default function NewCardModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 fp-scrim z-[1000] flex items-center justify-center animate-modal-overlay"
-      onClick={onClose}
-    >
-      <GlassSurface
-        className="relative w-[400px] max-h-[80vh] flex flex-col animate-modal-in rounded-[22px] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Type gradient tint */}
-        <div
-          className="absolute inset-0 rounded-xl pointer-events-none transition-all duration-500 ease-out blur-2xl"
-          style={{ background: TYPE_GRADIENT[cardType] || TYPE_GRADIENT.edit }}
-        />
-
-        {/* Close button — absolute top-right */}
-        <IconButton
-          variant="ghost"
-          size="sm"
-          icon={<X size={14} />}
-          label="Close"
-          onClick={onClose}
-          className="absolute right-3 top-3 z-10"
-        />
-
-        {/* Header — sticky */}
-        <div className="px-6 pt-6 pb-4 shrink-0">
-          <h1 className="text-[16px] font-semibold text-fp-text tracking-[-0.02em] pr-8">New Card</h1>
-        </div>
-
-        {/* Scrollable body */}
-        <div className="flex-1 overflow-y-auto px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <div className="flex flex-col gap-4">
-            {/* Title */}
-            <div>
-              <label className="fp-label">Title</label>
-              <input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Card title"
-                autoFocus
-                className="fp-input"
-              />
-            </div>
-
-            {/* Card Type Selector */}
-            <div>
-              <label className="fp-label">Type</label>
-              <div className="flex flex-wrap gap-1.5">
-                {Object.entries(TC).map(([k, v]) => (
-                  <Chip
-                    key={k}
-                    variant={TYPE_CHIP[k] || "default"}
-                    size="sm"
-                    icon={TYPE_ICON[k]}
-                    onClick={() => setCardType(k)}
-                    className={`!normal-case ${cardType !== k ? "opacity-40" : ""}`}
-                  >
-                    {v.l}
-                  </Chip>
-                ))}
-              </div>
-            </div>
-
-            {/* Description */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="fp-label !mb-0">Description</label>
-                <SegmentedControl
-                  value={descPreview ? "preview" : "edit"}
-                  onChange={(value) => setDescPreview(value === "preview")}
-                  options={[
-                    { id: "edit", label: "Edit" },
-                    { id: "preview", label: "Preview" },
-                  ]}
-                />
-              </div>
-              {descPreview ? (
-                <div className="fp-input min-h-[100px] overflow-y-auto">
-                  {desc.trim() ? (
-                    <Md text={desc} fontSize={13} color="rgba(255,255,255,0.55)" lineHeight={1.7} />
-                  ) : (
-                    <span className="text-fp-dim text-xs italic">Nothing to preview</span>
-                  )}
-                </div>
-              ) : (
-                <textarea
-                  value={desc}
-                  onChange={(e) => setDesc(e.target.value)}
-                  placeholder="Description (markdown supported)"
-                  rows={4}
-                  className="fp-input resize-y leading-[1.6]"
-                />
-              )}
-            </div>
-
-            {/* Project: only offered when there is another one to pick */}
-            {otherProjects.length > 0 && (
-              <div>
-                <label className="fp-label">Runs in</label>
-                <Select
-                  aria-label="Runs in"
-                  value={projectId}
-                  onChange={setProjectId}
-                  options={[
-                    { value: "", label: planProject ? `Plan's project · ${planProject.name}` : "Plan's project", description: planProject?.path },
-                    ...otherProjects.map((project) => ({ value: project.id, label: project.name, description: project.path })),
-                  ]}
-                />
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Footer — sticky */}
-        <div className="px-6 pt-4 pb-6 shrink-0 flex flex-col gap-2">
+    <Modal
+      title="New card"
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" size="md" onClick={onClose}>
+            Cancel
+          </Button>
           <Button
-            variant="glassy"
+            variant="accent"
             size="md"
             icon={<Plus size={13} weight="bold" />}
             onClick={submit}
             disabled={!title.trim() || saving}
             loading={saving}
-            className="w-full"
           >
-            {saving ? "Adding..." : "Add Card"}
+            {saving ? "Adding…" : "Add card"}
           </Button>
-          <Button variant="ghost" size="md" onClick={onClose} className="w-full">
-            Cancel
-          </Button>
-        </div>
-      </GlassSurface>
-    </div>
+        </>
+      }
+    >
+      <form
+        className="flex flex-col gap-5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        <Field label="Title">
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What should be done?" autoFocus className="fp-input" />
+        </Field>
+
+        <Field label="Type">
+          <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label="Card type">
+            {Object.entries(TC).map(([key, type]) => {
+              const selected = cardType === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setCardType(key)}
+                  className={`flex h-[58px] flex-col items-center justify-center gap-1.5 rounded-[12px] border text-[11.5px] font-medium transition-colors ${
+                    selected ? "text-white" : "border-white/[0.07] bg-white/[0.03] text-white/55 hover:bg-white/[0.06] hover:text-white/85"
+                  }`}
+                  style={selected ? { background: `${type.c}24`, borderColor: `${type.c}80` } : undefined}
+                >
+                  <span style={{ color: type.c }}>{TYPE_ICON[key]}</span>
+                  {type.l}
+                </button>
+              );
+            })}
+          </div>
+        </Field>
+
+        <Field
+          label="Description"
+          action={
+            <SegmentedControl
+              value={descPreview ? "preview" : "edit"}
+              onChange={(value) => setDescPreview(value === "preview")}
+              options={[
+                { id: "edit", label: "Write" },
+                { id: "preview", label: "Preview" },
+              ]}
+            />
+          }
+        >
+          {descPreview ? (
+            <div className="fp-input min-h-[112px] overflow-y-auto">
+              {desc.trim() ? (
+                <Md text={desc} fontSize={13} color="rgba(255,255,255,0.7)" lineHeight={1.7} />
+              ) : (
+                <span className="text-[12.5px] text-white/35">Nothing to preview</span>
+              )}
+            </div>
+          ) : (
+            <textarea
+              value={desc}
+              onChange={(e) => setDesc(e.target.value)}
+              placeholder="Details for the agent. Markdown works."
+              rows={5}
+              className="fp-input resize-none leading-[1.6]"
+            />
+          )}
+        </Field>
+
+        {otherProjects.length > 0 && (
+          <Field label="Runs in" hint="Pick another folder only for plans that span several repositories.">
+            <Select
+              aria-label="Runs in"
+              value={projectId}
+              onChange={setProjectId}
+              options={[
+                { value: "", label: planProject ? `${planProject.name} (plan's project)` : "Plan's project", description: planProject?.path },
+                ...otherProjects.map((project) => ({ value: project.id, label: project.name, description: project.path })),
+              ]}
+            />
+          </Field>
+        )}
+      </form>
+    </Modal>
   );
 }

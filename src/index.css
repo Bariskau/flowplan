@@ -1,6 +1,5 @@
 @import "tailwindcss";
 @import "@xyflow/react/dist/style.css";
-@custom-variant dark (&:where(.dark, .dark *));
 
 /* ── FlowPlan Design System (Stitch palette) ── */
 @theme {
@@ -318,34 +317,38 @@
   /* Input base */
   .fp-input {
     width: 100%;
-    background: rgba(0, 0, 0, 0.2);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: var(--radius-fp-md);
+    min-height: 36px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 10px;
     padding: 8px 12px;
     font-size: 13px;
+    line-height: 1.45;
     color: var(--color-fp-text);
     outline: none;
     transition:
       border-color 0.15s,
+      background 0.15s,
       box-shadow 0.15s;
   }
+  .fp-input:hover {
+    border-color: rgba(255, 255, 255, 0.14);
+  }
   .fp-input:focus {
-    border-color: rgba(77, 144, 254, 0.4);
-    box-shadow: 0 0 0 2px rgba(77, 144, 254, 0.12);
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(50, 145, 255, 0.7);
+    box-shadow: 0 0 0 3px rgba(50, 145, 255, 0.18);
   }
   .fp-input::placeholder {
-    color: var(--color-fp-dim);
+    color: rgba(255, 255, 255, 0.3);
   }
 
   .fp-label {
     display: block;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--color-fp-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.75);
     margin-bottom: 6px;
-    font-family: ui-monospace, monospace;
   }
 }
 
@@ -384,7 +387,6 @@
 /* ════════════════════════════════════════════════════════════════
    Shell: a docked sidebar in one piece, the canvas beside it with the
    toolbar floating in the title bar row, and docked panels on the right.
-   Liquid glass is kept for controls, menus and dialogs; panels are plain.
    ════════════════════════════════════════════════════════════════ */
 :root {
   color-scheme: dark;
@@ -588,69 +590,9 @@ html.fp-vibrancy .fp-sidebar {
   color: #fff;
 }
 
-/* ════════════════════════════════════════════════════════════════
-   Glass
-   One material, three weights. Every surface that floats above
-   the canvas uses one of these, so menus, dialogs and controls
-   read as the same family.
-   ════════════════════════════════════════════════════════════════ */
-.fp-glass,
-.fp-glass-menu,
-.fp-glass-dialog {
-  position: relative;
-  isolation: isolate;
-  -webkit-backdrop-filter: blur(var(--fp-glass-blur)) saturate(180%);
-  backdrop-filter: blur(var(--fp-glass-blur)) saturate(180%);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, var(--fp-glass-sheen)) 0%, rgba(255, 255, 255, 0) 46%),
-    rgba(var(--fp-glass-rgb), var(--fp-glass-alpha));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.07),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.25),
-    var(--fp-glass-drop);
-}
-/* Light rim: brighter at the top-left, fading round the edge. */
-.fp-glass::before,
-.fp-glass-menu::before,
-.fp-glass-dialog::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  padding: 1px;
-  border-radius: inherit;
-  background: linear-gradient(150deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.04) 34%, rgba(255, 255, 255, 0) 60%, rgba(255, 255, 255, 0.08));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  pointer-events: none;
-}
-.fp-glass {
-  --fp-glass-blur: 22px;
-  --fp-glass-rgb: 34, 35, 41;
-  --fp-glass-alpha: 0.6;
-  --fp-glass-sheen: 0.05;
-  --fp-glass-drop: 0 8px 24px rgba(0, 0, 0, 0.28);
-}
-.fp-glass-menu {
-  --fp-glass-blur: 36px;
-  --fp-glass-rgb: 38, 39, 45;
-  --fp-glass-alpha: 0.88;
-  --fp-glass-sheen: 0.04;
-  --fp-glass-drop: 0 18px 50px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
-}
-.fp-glass-dialog {
-  --fp-glass-blur: 44px;
-  --fp-glass-rgb: 34, 35, 41;
-  --fp-glass-alpha: 0.84;
-  --fp-glass-sheen: 0.06;
-  --fp-glass-drop: 0 32px 80px rgba(0, 0, 0, 0.55), 0 4px 16px rgba(0, 0, 0, 0.3);
-}
+/* Dims the page behind a modal. */
 .fp-scrim {
-  background: rgba(8, 8, 11, 0.42);
-  -webkit-backdrop-filter: blur(3px) saturate(120%);
-  backdrop-filter: blur(3px) saturate(120%);
+  background: rgba(8, 8, 11, 0.5);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -799,5 +741,130 @@ button.fp-card-file:hover {
 }
 .fp-icon-btn:focus-visible {
   outline: 2px solid rgba(50, 145, 255, 0.8);
+  outline-offset: 1px;
+}
+
+/* Plain surface for modals, context menus and toasts. */
+.fp-sheet {
+  position: relative;
+  background: #25262c;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 24px 64px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+/* Menus and lists that open from a button. */
+.fp-menu {
+  border-radius: 12px;
+  background: #2a2b31;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+  transform-origin: top left;
+  animation: fp-menu-in 0.14s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.fp-menu.fp-menu-up {
+  transform-origin: bottom left;
+}
+@keyframes fp-menu-in {
+  from { opacity: 0; transform: scale(0.97) translateY(-2px); }
+  to { opacity: 1; transform: none; }
+}
+.fp-menu-item {
+  display: flex;
+  width: 100%;
+  min-height: 30px;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 9px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 13px;
+  text-align: left;
+  cursor: default;
+  outline: none;
+}
+.fp-menu-item:hover:not(:disabled),
+.fp-menu-item:focus-visible,
+.fp-menu-item[aria-selected="true"]:focus-visible {
+  background: #0a84ff;
+  color: #fff;
+}
+.fp-menu-item:hover:not(:disabled) *,
+.fp-menu-item:focus-visible * {
+  color: inherit;
+}
+.fp-menu-item:disabled {
+  opacity: 0.4;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fp-menu { animation: none; }
+}
+
+/* Title bar controls: solid, compact, in the macOS manner. */
+.fp-tool-group {
+  display: inline-flex;
+  height: 32px;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 9px;
+  background: #2a2b31;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+.fp-tool-btn {
+  display: grid;
+  width: 30px;
+  height: 26px;
+  place-items: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  transition: background-color 0.12s, color 0.12s;
+}
+.fp-tool-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+.fp-tool-btn:active:not(:disabled),
+.fp-tool-btn[aria-pressed="true"],
+[data-open] > .fp-tool-btn {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+.fp-tool-btn:disabled {
+  opacity: 0.3;
+}
+.fp-tool-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: rgba(255, 255, 255, 0.1);
+}
+.fp-tool-pill {
+  display: inline-flex;
+  height: 32px;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  border-radius: 9px;
+  background: #2a2b31;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 0.12s;
+}
+.fp-tool-pill:hover,
+[data-open] > .fp-tool-pill {
+  background: #33343b;
+}
+.fp-tool-btn:focus-visible,
+.fp-tool-pill:focus-visible {
+  outline: 2px solid #0a84ff;
   outline-offset: 1px;
 }

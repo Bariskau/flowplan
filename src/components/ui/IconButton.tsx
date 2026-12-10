@@ -1,6 +1,6 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 
-type Variant = "glassy" | "ghost" | "danger";
+type Variant = "secondary" | "ghost" | "danger";
 type Size = "sm" | "md" | "lg";
 
 interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -11,7 +11,7 @@ interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const variantClasses: Record<Variant, string> = {
-  glassy:
+  secondary:
     "bg-fp-glass border border-fp-border text-fp-muted hover:bg-fp-glass-hover hover:text-fp-text hover:border-fp-border-hover active:bg-fp-glass-active shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]",
   ghost:
     "bg-transparent border border-transparent text-fp-dim hover:bg-fp-glass-hover hover:text-fp-muted active:bg-fp-glass-active",

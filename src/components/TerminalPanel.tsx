@@ -339,8 +339,8 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
       )}
 
       {/* Chat: the agent's own session */}
-      <div className="relative mx-2 mb-2 min-h-0 flex-1 overflow-hidden rounded-[18px] bg-black/30 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]">
-        <div ref={hostRef} className="absolute inset-0 px-3 pb-2 pt-2.5" />
+      <div className="relative min-h-0 flex-1 overflow-hidden border-t border-white/[0.06] bg-[#282c34]">
+        <div ref={hostRef} className="absolute inset-0 py-2 pl-3 pr-1" />
         {!active && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
             <div className="grid h-11 w-11 place-items-center rounded-[14px] bg-white/[0.07]">

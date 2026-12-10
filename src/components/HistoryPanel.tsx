@@ -317,7 +317,7 @@ function HistoryPanel({
         ) : (
           <ol className="relative m-0 list-none p-0">
             {/* The timeline's spine, through the avatars */}
-            <span aria-hidden className="absolute bottom-4 left-[23px] top-4 w-px bg-white/[0.08]" />
+            <span aria-hidden className="absolute bottom-5 left-[22px] top-5 w-px bg-white/[0.07]" />
             {reversed.map((entry) => {
               const selected = selectedEntryId === entry.id;
               const actor = actorIdentity(entry, profile);
@@ -339,12 +339,12 @@ function HistoryPanel({
                       }
                     }}
                     className={`flex cursor-pointer gap-3 rounded-[18px] px-2.5 py-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[#3291ff]/70 ${
-                      selected ? "bg-white/[0.09]" : "hover:bg-white/[0.05]"
+                      selected ? "bg-white/[0.06]" : "hover:bg-white/[0.04]"
                     }`}
                   >
-                    <span className="relative z-[1] mt-0.5 shrink-0 rounded-full ring-[3px] ring-[#1f2025]" title={actor.label}>
+                    <span className="relative z-[1] mt-0.5 inline-flex h-6 w-6 shrink-0 self-start rounded-full bg-[#1f2025]" title={actor.label}>
                       {actor.monogram ? (
-                        <span className="grid h-6 w-6 place-items-center rounded-full bg-[#3b82f6]/25 text-[8.5px] font-bold tracking-[0.06em] text-[#bcd4ff]">
+                        <span className="grid h-6 w-6 place-items-center rounded-full bg-[#0a84ff]/20 text-[8.5px] font-bold tracking-[0.04em] text-[#9ccaff]">
                           {actor.monogram}
                         </span>
                       ) : (

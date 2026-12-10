@@ -43,8 +43,7 @@ import Button from "./components/ui/Button";
 import ConfirmDialog from "./components/ui/ConfirmDialog";
 import TerminalPanel from "./components/TerminalPanel";
 import { OVERLAY_TITLEBAR } from "./lib/platform";
-import { GlassSurface } from "./components/ui/GlassPanel";
-import { GlassButton } from "./components/liquid-glass/glass-button";
+import { Sheet } from "./components/ui/Sheet";
 import { SidebarSimple } from "@phosphor-icons/react";
 import { RunSection, usePlanRun, useRunFlow } from "./components/RunFlow";
 import { terminals } from "./lib/terminals";
@@ -2506,9 +2505,9 @@ export default function App() {
             style={{ paddingLeft: sidebarCollapsed && OVERLAY_TITLEBAR ? 84 : 12 }}
           >
         {sidebarCollapsed && (
-          <GlassButton aria-label="Show sidebar" title="Show sidebar (⌘B)" onClick={toggleSidebar} className="w-10 !px-0">
-            <SidebarSimple size={17} />
-          </GlassButton>
+          <div className="fp-tool-group"><button type="button" className="fp-tool-btn" aria-label="Show sidebar" title="Show sidebar (⌘B)" onClick={toggleSidebar}>
+            <SidebarSimple size={16} />
+          </button></div>
         )}
           {plan ? (
           <Toolbar
@@ -2924,7 +2923,7 @@ export default function App() {
           className="fixed inset-0 fp-scrim z-[1200] flex items-center justify-center animate-modal-overlay"
           onClick={() => setRejoinPrompt(null)}
         >
-          <GlassSurface
+          <Sheet
             className="relative w-[420px] flex flex-col animate-modal-in rounded-[22px] overflow-hidden p-6"
             onClick={(event) => event.stopPropagation()}
           >
@@ -2950,7 +2949,7 @@ export default function App() {
                 Sync To Host
               </Button>
               <Button
-                variant="glassy"
+                variant="secondary"
                 size="md"
                 onClick={() => void handleResolveForkAndJoin("duplicate")}
                 disabled={collabBusy}
@@ -2962,7 +2961,7 @@ export default function App() {
                 Cancel
               </Button>
             </div>
-          </GlassSurface>
+          </Sheet>
         </div>
       )}
 
@@ -2971,16 +2970,16 @@ export default function App() {
           className="fixed inset-0 fp-scrim z-[1200] flex items-center justify-center animate-modal-overlay"
           onClick={() => setDialog(null)}
         >
-          <GlassSurface
+          <Sheet
             className="relative w-[380px] flex flex-col animate-modal-in rounded-[22px] overflow-hidden p-6 text-center"
             onClick={(e) => e.stopPropagation()}
           >
             <h1 className="text-[16px] font-semibold text-fp-text mb-3">{dialog.title}</h1>
             <p className="text-[13px] text-white/50 leading-relaxed whitespace-pre-line mb-5">{dialog.message}</p>
-            <Button variant="glassy" size="md" onClick={() => setDialog(null)} className="w-full">
+            <Button variant="secondary" size="md" onClick={() => setDialog(null)} className="w-full">
               OK
             </Button>
-          </GlassSurface>
+          </Sheet>
         </div>
       )}
 
@@ -3015,7 +3014,7 @@ export default function App() {
       )}
 
       {toast && (
-        <GlassSurface
+        <Sheet
           className={`animate-toast fixed bottom-4 right-4 z-[1100] flex max-w-[320px] items-center gap-2.5 rounded-[16px] px-3.5 py-2.5 ${
             toast.error ? "text-[#ff6b61]" : "text-white/85"
           }`}
@@ -3031,7 +3030,7 @@ export default function App() {
           >
             <X size={12} />
           </button>
-        </GlassSurface>
+        </Sheet>
       )}
     </div>
   );

@@ -1,17 +1,9 @@
-import { useRef, type ReactNode } from "react";
-import {
-  GlassDialog,
-  GlassDialogClose,
-  GlassDialogContent,
-  GlassDialogDescription,
-  GlassDialogFooter,
-  GlassDialogIcon,
-  GlassDialogTitle,
-} from "../liquid-glass/glass-dialog";
+import { useEffect, useRef, type ReactNode } from "react";
+import Button from "./Button";
 
 export interface ConfirmAction {
   label: string;
-  variant?: "glassy" | "ghost" | "danger" | "accent";
+  variant?: "secondary" | "ghost" | "danger" | "accent";
   onClick: () => void;
 }
 
@@ -25,48 +17,59 @@ interface ConfirmDialogProps {
   icon?: ReactNode;
 }
 
-/**
- * A small modal for decisions: one question, a few clear choices.
- * Drawn as a liquid glass alert; Cancel, Escape and Command-Period close it.
- */
+/** A small modal for decisions: one question, a few clear choices. Escape cancels. */
 export default function ConfirmDialog({ title, children, actions, cancelLabel = "Cancel", onCancel, icon }: ConfirmDialogProps) {
-  // An action closes the dialog too; only a close without one is a cancel.
-  const acted = useRef(false);
+  const footerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    footerRef.current?.querySelector<HTMLButtonElement>("[data-main]")?.focus();
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+
+  const [main, ...others] = actions;
+
   return (
-    <GlassDialog
-      alert
-      open
-      onOpenChange={(open) => {
-        if (!open && !acted.current) onCancel();
-      }}
-    >
-      <GlassDialogContent className="w-[min(22rem,calc(100%-2rem))]">
-        {icon && <GlassDialogIcon>{icon}</GlassDialogIcon>}
-        <GlassDialogTitle>{title}</GlassDialogTitle>
-        {children && <GlassDialogDescription>{children}</GlassDialogDescription>}
-        <GlassDialogFooter stack={actions.length > 1 ? true : undefined}>
-          <GlassDialogClose>{cancelLabel}</GlassDialogClose>
-          {actions
+    <div className="fixed inset-0 z-[1100] flex items-center justify-center fp-scrim animate-modal-overlay" onClick={onCancel} role="presentation">
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-label={title}
+        onClick={(event) => event.stopPropagation()}
+        className="fp-sheet w-[360px] max-w-[calc(100vw-48px)] rounded-[16px] p-5 animate-modal-in"
+      >
+        <div className="flex items-start gap-3">
+          {icon && <div className="mt-0.5 shrink-0">{icon}</div>}
+          <div className="min-w-0 flex-1">
+            <h2 className="text-[14px] font-semibold leading-snug text-white">{title}</h2>
+            {children && <div className="mt-1.5 text-[12.5px] leading-relaxed text-white/60">{children}</div>}
+          </div>
+        </div>
+        <div ref={footerRef} className="mt-5 flex flex-wrap items-center justify-end gap-2">
+          <Button variant="ghost" size="md" onClick={onCancel}>
+            {cancelLabel}
+          </Button>
+          {others
             .slice()
             .reverse()
-            .map((action, index, list) => {
-              const main = index === list.length - 1;
-              return (
-                <GlassDialogClose
-                  key={action.label}
-                  variant={action.variant === "danger" && !main ? "destructive" : main ? "solid" : "quiet"}
-                  className={action.variant === "danger" && main ? "!bg-[#ff453a] !text-white" : undefined}
-                  onClick={() => {
-                    acted.current = true;
-                    action.onClick();
-                  }}
-                >
-                  {action.label}
-                </GlassDialogClose>
-              );
-            })}
-        </GlassDialogFooter>
-      </GlassDialogContent>
-    </GlassDialog>
+            .map((action) => (
+              <Button key={action.label} variant={action.variant === "danger" ? "danger" : "secondary"} size="md" onClick={action.onClick}>
+                {action.label}
+              </Button>
+            ))}
+          {main && (
+            <Button data-main="" variant={main.variant === "danger" ? "danger" : "accent"} size="md" onClick={main.onClick}>
+              {main.label}
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

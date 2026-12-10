@@ -1,6 +1,7 @@
-import type { CSSProperties, ReactNode } from "react";
-import { Select as Root, SelectContent, SelectItem, SelectList, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
-import { GlassPopupAnchor, GlassPopupSurface, useGlassPopup } from "../liquid-glass/glass-popup";
+import { useEffect, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { CaretUpDown, Check } from "@phosphor-icons/react";
+import usePopover from "../../hooks/usePopover";
 
 export interface SelectOption {
   value: string;
@@ -19,57 +20,83 @@ interface SelectProps {
   disabled?: boolean;
 }
 
-// The kit's select treats "" as no value, so the empty choice travels under its own key.
-const EMPTY = "\u0000empty";
-
-/**
- * A compact select on the liquid glass kit (GlassSelect's motion and material),
- * sized for forms and drawers.
- */
+/** A pop-up button: shows the chosen option, opens a list of the others. */
 export default function Select({ value, onChange, options, className = "", disabled, ...rest }: SelectProps) {
-  const popup = useGlassPopup({ matchWidth: true });
-  const encode = (v: string) => (v === "" ? EMPTY : v);
+  const { open, setOpen, placement, triggerRef, surfaceRef, onSurfaceKeyDown } = usePopover("start", Math.min(320, options.length * 40 + 12));
+  const chosen = options.find((option) => option.value === value);
+
+  // Opening puts focus on the chosen option.
+  useEffect(() => {
+    if (!open || !placement) return;
+    const list = surfaceRef.current;
+    (list?.querySelector<HTMLElement>('[aria-selected="true"]') ?? list?.querySelector<HTMLElement>("[data-item]"))?.focus({ preventScroll: true });
+  }, [open, placement, surfaceRef]);
+
   return (
-    <Root
-      value={encode(value)}
-      onValueChange={(next: unknown) => onChange(next === EMPTY || next == null ? "" : String(next))}
-      disabled={disabled}
-    >
-      <SelectTrigger
-        data-glass-host=""
+    <>
+      <button
+        ref={triggerRef as React.Ref<HTMLButtonElement>}
+        type="button"
+        disabled={disabled}
         aria-label={rest["aria-label"]}
-        className={`flex h-10 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-full border border-white/12 bg-white/[0.08] pl-4 pr-3 text-[13px] font-medium text-white outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] disabled:cursor-not-allowed disabled:opacity-40 ${className}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
+        className={`fp-input flex w-full min-w-0 items-center justify-between gap-2 text-left disabled:cursor-not-allowed disabled:opacity-40 ${className}`}
       >
-        <GlassPopupAnchor popup={popup} />
-        <span className="min-w-0 truncate">
-          <SelectValue />
-        </span>
-        <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0 opacity-60">
-          <path d="m6 9 6 6 6-6" />
-        </svg>
-      </SelectTrigger>
-      <SelectContent
-        data-glass-popup=""
-        data-glass-skip=""
-        sideOffset={12}
-        className="z-[1300] rounded-3xl p-1.5 text-[14px] text-white outline-none"
-      >
-        <GlassPopupSurface popup={popup} />
-        <SelectList className="max-h-72 overflow-y-auto overflow-x-hidden rounded-[18px] outline-none [scrollbar-width:none]">
-          {options.map((option, index) => (
-            <SelectItem
-              key={option.value || EMPTY}
-              value={encode(option.value)}
-              disabled={option.disabled}
-              style={{ "--glass-i": index } as CSSProperties}
-              className="relative flex min-h-10 cursor-pointer flex-col justify-center rounded-2xl px-3.5 py-1.5 font-medium outline-none select-none data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40 data-[highlighted]:bg-white/12 data-[selected]:font-semibold"
-            >
-              <span className="truncate">{option.label}</span>
-              {option.description && <span className="truncate font-mono text-[10.5px] font-normal opacity-50">{option.description}</span>}
-            </SelectItem>
-          ))}
-        </SelectList>
-      </SelectContent>
-    </Root>
+        <span className="min-w-0 truncate">{chosen?.label ?? ""}</span>
+        <CaretUpDown size={13} className="shrink-0 text-white/45" />
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={surfaceRef}
+            role="listbox"
+            aria-label={rest["aria-label"]}
+            onKeyDown={onSurfaceKeyDown}
+            className={`fp-menu fixed z-[1300] max-h-80 overflow-y-auto p-1.5 ${placement?.above ? "fp-menu-up" : ""}`}
+            style={{
+              top: placement?.top ?? -9999,
+              left: placement?.left ?? -9999,
+              minWidth: placement?.minWidth,
+              maxWidth: Math.max(placement?.minWidth ?? 0, 360),
+              visibility: placement ? "visible" : "hidden",
+            }}
+          >
+            {options.map((option) => {
+              const selected = option.value === value;
+              return (
+                <button
+                  key={option.value || "\u0000"}
+                  type="button"
+                  role="option"
+                  data-item=""
+                  aria-selected={selected}
+                  disabled={option.disabled}
+                  onClick={() => {
+                    onChange(option.value);
+                    setOpen(false);
+                    triggerRef.current?.focus();
+                  }}
+                  className="fp-menu-item text-white/88"
+                >
+                  <span className="flex w-4 shrink-0 justify-center">{selected && <Check size={12} weight="bold" />}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{option.label}</span>
+                    {option.description && <span className="block truncate font-mono text-[10.5px] text-white/40">{option.description}</span>}
+                  </span>
+                </button>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }

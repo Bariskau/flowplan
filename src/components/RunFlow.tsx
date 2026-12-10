@@ -3,7 +3,7 @@
  * that come first, the agent picker, and the card's run status in the drawer.
  * Each situation that can block or surprise a run has its own answer here.
  */
-import { GlassSurface } from "./ui/GlassPanel";
+import { Sheet } from "./ui/Sheet";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Play,
@@ -185,7 +185,7 @@ function RunSheet({
       onClick={onCancel}
       role="presentation"
     >
-      <GlassSurface
+      <Sheet
         role="dialog"
         aria-modal="true"
         aria-label={`Run ${card.title}`}
@@ -384,7 +384,7 @@ function RunSheet({
             </Button>
           </div>
         </div>
-      </GlassSurface>
+      </Sheet>
     </div>
   );
 }
@@ -681,7 +681,7 @@ export function RunSection({
       {canRun && (
         <div className="mt-3 flex flex-wrap gap-1.5">
           <Button
-            variant={running ? "glassy" : "accent"}
+            variant={running ? "secondary" : "accent"}
             size="sm"
             icon={running ? <TerminalWindow size={11} /> : <Play size={10} weight="fill" />}
             onClick={onRun}
@@ -689,12 +689,12 @@ export function RunSection({
             {running ? "Show terminal" : settled ? "Run again" : "Run…"}
           </Button>
           {(run.status === "needs_review" || run.status === "failed") && (
-            <Button variant="glassy" size="sm" icon={<Check size={11} />} onClick={() => onSetStatus(planId, card.id, "done")}>
+            <Button variant="secondary" size="sm" icon={<Check size={11} />} onClick={() => onSetStatus(planId, card.id, "done")}>
               Mark done
             </Button>
           )}
           {run.status === "needs_review" && (
-            <Button variant="glassy" size="sm" onClick={() => onSetStatus(planId, card.id, "failed")}>
+            <Button variant="secondary" size="sm" onClick={() => onSetStatus(planId, card.id, "failed")}>
               Mark failed
             </Button>
           )}

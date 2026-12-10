@@ -399,7 +399,7 @@ function DetailDrawer({
         {/* Edit button */}
         {!readOnly && onEditCard && !editing && (
           <IconButton
-            variant="glassy"
+            variant="secondary"
             size="sm"
             icon={<PencilSimple size={12} weight="bold" />}
             label="Edit card"
@@ -648,7 +648,7 @@ function DetailDrawer({
       {editing && (
         <div className="px-4 py-3 shrink-0 border-t border-fp-border flex flex-col gap-2">
           <Button
-            variant="glassy"
+            variant="secondary"
             size="md"
             icon={<CheckCircle size={12} weight="bold" />}
             onClick={saveEdit}

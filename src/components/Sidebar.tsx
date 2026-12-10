@@ -654,7 +654,7 @@ function Sidebar({
           )}
 
           <Button
-            variant={collabSession ? "danger" : "glassy"}
+            variant={collabSession ? "danger" : "secondary"}
             size="md"
             icon={collabSession ? <Power size={13} weight="bold" /> : <PlugsConnected size={13} weight="bold" />}
             onClick={collabSession ? onDisconnectPlan : onConnectPlan}

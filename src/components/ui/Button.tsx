@@ -1,6 +1,6 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 
-type Variant = "glassy" | "success" | "info" | "warning" | "danger" | "ghost" | "accent";
+type Variant = "secondary" | "success" | "info" | "warning" | "danger" | "ghost" | "accent";
 type Size = "sm" | "md" | "lg";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -11,30 +11,27 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   loading?: boolean;
 }
 
+// Plain, solid buttons in the macOS manner: one blue main action, neutral
+// secondary ones. Glass stays on the kit's own controls.
 const variantClasses: Record<Variant, string> = {
-  glassy:
-    "bg-fp-glass text-fp-muted ring-1 ring-inset ring-fp-border hover:bg-fp-glass-hover hover:text-fp-text hover:ring-fp-border-hover active:bg-fp-glass-active",
-  accent:
-    "bg-fp-accent-dim text-fp-accent ring-1 ring-inset ring-fp-accent/20 hover:bg-fp-accent/20 hover:ring-fp-accent/40 active:bg-fp-accent/25 shadow-[0_0_16px_rgba(16,185,129,0.06)]",
-  success:
-    "bg-fp-success-dim text-fp-success ring-1 ring-inset ring-fp-success/20 hover:bg-fp-success/20 hover:ring-fp-success/40 active:bg-fp-success/25 shadow-[0_0_16px_rgba(52,211,153,0.06)]",
-  info: "bg-fp-info-dim text-fp-info ring-1 ring-inset ring-fp-info/20 hover:bg-fp-info/20 hover:ring-fp-info/40 active:bg-fp-info/25 shadow-[0_0_16px_rgba(56,189,248,0.06)]",
-  warning:
-    "bg-fp-warning-dim text-fp-warning ring-1 ring-inset ring-fp-warning/20 hover:bg-fp-warning/20 hover:ring-fp-warning/40 active:bg-fp-warning/25 shadow-[0_0_16px_rgba(251,191,36,0.06)]",
-  danger:
-    "bg-fp-danger-dim text-fp-danger ring-1 ring-inset ring-fp-danger/20 hover:bg-fp-danger/20 hover:ring-fp-danger/40 active:bg-fp-danger/25 shadow-[0_0_16px_rgba(248,113,113,0.06)]",
-  ghost: "bg-transparent text-fp-muted hover:bg-fp-glass-hover hover:text-fp-text active:bg-fp-glass-active",
+  secondary: "bg-white/[0.08] text-white/85 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] hover:bg-white/[0.12] hover:text-white active:bg-white/[0.16]",
+  accent: "bg-[#0a84ff] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_1px_2px_rgba(0,0,0,0.3)] hover:bg-[#1a8dff] active:bg-[#0071e3]",
+  success: "bg-[#30d158]/15 text-[#5fe08a] hover:bg-[#30d158]/22 active:bg-[#30d158]/28",
+  info: "bg-[#0a84ff]/15 text-[#6cb4ff] hover:bg-[#0a84ff]/22 active:bg-[#0a84ff]/28",
+  warning: "bg-[#ffd60a]/12 text-[#ffd60a] hover:bg-[#ffd60a]/18 active:bg-[#ffd60a]/24",
+  danger: "bg-[#ff453a] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_1px_2px_rgba(0,0,0,0.3)] hover:bg-[#ff5a50] active:bg-[#e63b31]",
+  ghost: "bg-transparent text-white/70 hover:bg-white/[0.08] hover:text-white active:bg-white/[0.12]",
 };
 
 const sizeClasses: Record<Size, string> = {
-  sm: "h-7 px-2.5 text-xs gap-1.5 rounded-full",
-  md: "h-8 px-3.5 text-[13px] gap-2 rounded-full",
-  lg: "h-9 px-4 text-sm gap-2 rounded-full",
+  sm: "h-7 px-3 text-[12px] gap-1.5 rounded-full",
+  md: "h-8 px-4 text-[13px] gap-1.5 rounded-full",
+  lg: "h-10 px-5 text-[14px] gap-2 rounded-full",
 };
 
 const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   (
-    { variant = "glassy", size = "md", icon, iconRight, loading, children, className = "", disabled, ...props },
+    { variant = "secondary", size = "md", icon, iconRight, loading, children, className = "", disabled, ...props },
     ref,
   ) => {
     return (
@@ -43,10 +40,9 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         disabled={disabled || loading}
         className={`
           inline-flex items-center justify-center font-medium
-          backdrop-blur-fp-card
-          transition-all duration-150 ease-out
+          transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a84ff]
           cursor-pointer select-none
-          disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none
+          disabled:opacity-35 disabled:cursor-not-allowed disabled:pointer-events-none
           ${variantClasses[variant]}
           ${sizeClasses[size]}
           ${className}

@@ -3,6 +3,7 @@
  * its DOM node, which the panel moves in and out of view. That keeps the
  * screen, scrollback and cursor intact when tabs switch or the panel closes.
  */
+import "@fontsource-variable/jetbrains-mono/wght.css";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -21,29 +22,35 @@ export interface TerminalEntry {
 
 type Listener = () => void;
 
+// Ghostty's default look: its background, foreground and sixteen colours.
 const THEME = {
-  background: "#00000000",
-  foreground: "#d6d6dc",
-  cursor: "#ff4d94",
-  cursorAccent: "#141518",
-  selectionBackground: "rgba(255, 77, 148, 0.28)",
-  black: "#1c1d21",
-  red: "#ff6b6b",
-  green: "#5ee38f",
-  yellow: "#f7c95c",
-  blue: "#6ea8ff",
-  magenta: "#d78bff",
-  cyan: "#5fd7e6",
-  white: "#d6d6dc",
-  brightBlack: "#5b5d66",
-  brightRed: "#ff8a8a",
-  brightGreen: "#86f0ae",
-  brightYellow: "#ffdc8a",
-  brightBlue: "#94c0ff",
-  brightMagenta: "#e6adff",
-  brightCyan: "#8ce8f2",
-  brightWhite: "#ffffff",
+  background: "#282c34",
+  foreground: "#ffffff",
+  cursor: "#ffffff",
+  cursorAccent: "#282c34",
+  selectionBackground: "#3e4451",
+  black: "#1d1f21",
+  red: "#cc6666",
+  green: "#b5bd68",
+  yellow: "#f0c674",
+  blue: "#81a2be",
+  magenta: "#b294bb",
+  cyan: "#8abeb7",
+  white: "#c5c8c6",
+  brightBlack: "#666666",
+  brightRed: "#d54e53",
+  brightGreen: "#b9ca4a",
+  brightYellow: "#e7c547",
+  brightBlue: "#7aa6da",
+  brightMagenta: "#c397d8",
+  brightCyan: "#70c0b1",
+  brightWhite: "#eaeaea",
 };
+
+const FONT_FAMILY = '"JetBrains Mono Variable", Menlo, monospace';
+// xterm measures its cell from the font when it opens; the bundled font may
+// still be loading then, so terminals measure again once it is in.
+const fontReady = typeof document !== "undefined" && document.fonts ? document.fonts.load('13px "JetBrains Mono Variable"') : Promise.resolve();
 
 class TerminalStore {
   private entries = new Map<string, TerminalEntry>();
@@ -125,11 +132,10 @@ class TerminalStore {
 
   private newTerminal() {
     const term = new Terminal({
-      fontFamily: '"SF Mono", "JetBrains Mono", Menlo, monospace',
-      fontSize: 11.5,
-      lineHeight: 1.3,
+      fontFamily: FONT_FAMILY,
+      fontSize: 13,
+      lineHeight: 1.15,
       cursorBlink: true,
-      allowTransparency: true,
       allowProposedApi: true,
       scrollback: 5000,
       theme: THEME,
@@ -145,6 +151,11 @@ class TerminalStore {
     const element = document.createElement("div");
     element.className = "fp-terminal-host";
     term.open(element);
+    void fontReady.then(() => {
+      term.options.fontFamily = "monospace";
+      term.options.fontFamily = FONT_FAMILY;
+      if (element.isConnected) fit.fit();
+    });
     return { term, fit, element };
   }
 

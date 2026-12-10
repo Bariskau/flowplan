@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { GlassSurface } from "./ui/GlassPanel";
+import { Sheet } from "./ui/Sheet";
 import { ArrowsClockwise, Check, X, UserCircle, Robot, UsersThree, ArrowSquareOut, CircleNotch, Plugs } from "@phosphor-icons/react";
 import type { CliInfo, CliTool, CollabProfile, McpConnectionInfo, McpSettings, ModelOption, Project, ProviderSettings } from "../types";
 import Select from "./ui/Select";
@@ -334,7 +334,7 @@ export default function SettingsModal({ profile, onClose, onSave, onOpenTerminal
 
   return (
     <div className="fixed inset-0 fp-scrim z-[1000] flex items-center justify-center animate-modal-overlay" onClick={onClose}>
-      <GlassSurface
+      <Sheet
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
@@ -597,7 +597,7 @@ export default function SettingsModal({ profile, onClose, onSave, onOpenTerminal
             </Button>
           </footer>
         </div>
-      </GlassSurface>
+      </Sheet>
     </div>
   );
 }

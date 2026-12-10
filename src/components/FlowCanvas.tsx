@@ -1,5 +1,5 @@
 import React, { useMemo, useCallback, useRef, useEffect, useState } from "react";
-import { GlassSurface } from "./ui/GlassPanel";
+import { Sheet } from "./ui/Sheet";
 import {
   ReactFlow,
   Background,
@@ -24,7 +24,6 @@ import {
   Copy,
   X,
 } from "@phosphor-icons/react";
-import { GlassButtonGroup, GlassButtonGroupItem } from "./liquid-glass";
 import { toPng } from "html-to-image";
 import type { Card, FileChange } from "../types";
 import { formatCardRef } from "../lib/refs";
@@ -669,7 +668,7 @@ function FlowCanvasInner({
 
       {/* Context menu */}
       {ctxMenu && !readOnly && (
-        <GlassSurface
+        <Sheet
           className=" absolute z-[50] min-w-[148px] rounded-[14px] animate-ctx-menu p-1.5"
           style={{ top: ctxMenu.top, left: ctxMenu.left, right: ctxMenu.right, bottom: ctxMenu.bottom }}
         >
@@ -695,35 +694,35 @@ function FlowCanvasInner({
             <Trash size={14} />
             <span>Delete</span>
           </button>
-        </GlassSurface>
+        </Sheet>
       )}
 
       {/* Custom zoom controls */}
       {readOnlyLabel && (
         <div className="absolute top-[14px] right-[14px] flex items-center gap-2 animate-zoom-in">
-          <GlassSurface className=" px-3 h-8 rounded-full inline-flex items-center text-[11px] font-medium text-white/70">
+          <Sheet className=" px-3 h-8 rounded-full inline-flex items-center text-[11px] font-medium text-white/70">
             {readOnlyLabel}
-          </GlassSurface>
+          </Sheet>
         </div>
       )}
 
       <div className="absolute bottom-3.5 left-3.5 z-[5] animate-zoom-in">
-        <GlassButtonGroup aria-label="Zoom" size="sm" material="clear">
-          <GlassButtonGroupItem aria-label="Zoom out" title="Zoom out" onClick={() => zoomOut({ duration: 200 })}>
+        <div className="fp-tool-group" role="toolbar" aria-label="Zoom">
+          <button type="button" className="fp-tool-btn" aria-label="Zoom out" title="Zoom out" onClick={() => zoomOut({ duration: 200 })}>
             <Minus size={14} />
-          </GlassButtonGroupItem>
-          <GlassButtonGroupItem aria-label="Fit view" title="Fit view" onClick={() => fitView({ duration: 300 })}>
+          </button>
+          <button type="button" className="fp-tool-btn" aria-label="Fit view" title="Fit view" onClick={() => fitView({ duration: 300 })}>
             <ArrowsOutCardinal size={14} />
-          </GlassButtonGroupItem>
-          <GlassButtonGroupItem aria-label="Zoom in" title="Zoom in" onClick={() => zoomIn({ duration: 200 })}>
+          </button>
+          <button type="button" className="fp-tool-btn" aria-label="Zoom in" title="Zoom in" onClick={() => zoomIn({ duration: 200 })}>
             <Plus size={14} />
-          </GlassButtonGroupItem>
-        </GlassButtonGroup>
+          </button>
+        </div>
       </div>
 
       {/* Multi-select action bar */}
       {!readOnly && selectedNodeIds.length > 0 && (
-        <GlassSurface
+        <Sheet
           className=" absolute flex items-center gap-2 py-1.5 pl-3 pr-1.5 rounded-full animate-slide-up"
           style={{ bottom: 14, right: 14 }}
         >
@@ -744,7 +743,7 @@ function FlowCanvasInner({
           >
             <X size={13} weight="bold" />
           </button>
-        </GlassSurface>
+        </Sheet>
       )}
     </div>
   );
