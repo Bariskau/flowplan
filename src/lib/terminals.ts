@@ -223,10 +223,10 @@ class TerminalStore {
   }
 
   /** Pastes a card reference into a session's input, without sending it. */
-  addCardReference(id: string, card: { id: string; title: string }) {
+  addCardReference(id: string, card: { id: string; title: string }, siblings: string[] = []) {
     const entry = this.entries.get(id);
     if (!entry || entry.info.exitCode != null) return false;
-    const reference = cardReference(card);
+    const reference = cardReference(card, siblings);
     entry.references.add(reference);
     api.ptyWrite(id, pasteData(entry.term, ` ${reference} `)).catch(() => {});
     entry.chips.redraw();

@@ -45,3 +45,7 @@ While you work, the person can send into this terminal from the graph: a card re
 - A tool call to `flowplan` fails: read the error, which usually says how to fix the call, and retry once. If FlowPlan seems unreachable, keep working and put the status and summary in your final message so the person can record it.
 - Tests were already failing before your change: say so in the summary, with the names, and judge your change by the tests related to it.
 - You are about to do something destructive or hard to undo (deleting data, rewriting history, changing infrastructure): ask first, even if the card seems to ask for it.
+
+## Other agents in the same folder
+
+Several cards can run at once in one project folder, each in its own session. Your first message lists the ones running when you started. Before you edit a file that another card's description or file changes cover, call `get_cards` and look at its status: while that card is running, leave its files alone, or make the smallest change you need and say so in your summary. Never revert, reformat or "fix" changes you did not make: they are another agent's work in progress. If a test fails because of a file you did not touch, report it in your summary instead of repairing it.

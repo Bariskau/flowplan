@@ -2,6 +2,10 @@
 
 A FlowPlan plan is read by a person before anything runs, and later run card by card, often by a different agent session that sees only one card and the summaries of the cards before it. Write every card so it can be understood, and done, on its own.
 
+## Before you plan
+
+Read the code the request touches; facts are yours to find. If the request leaves open choices that would change the plan (scope, behaviour, data, edge cases, constraints, how done is checked), ask the user before writing cards: rounds of at most five numbered questions, each with a recommended answer worded so "yes" accepts it. Then confirm a short brief (goal, in and out of scope, decisions, done when). Skip the interview for a small, precise request and state your assumptions instead.
+
 ## Sizing cards
 
 A good card is one change a reviewer could check in a few minutes: one feature slice, one refactor, one test suite. Split a card when its description needs "and then"; merge cards when one cannot be checked without the other. Most tasks need 3 to 10 cards. A plan of 30 tiny cards is as hard to read as one huge card.

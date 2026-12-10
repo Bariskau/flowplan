@@ -1,6 +1,6 @@
 /**
  * Card references in an agent chat. Clicking a card while a chat is open
- * pastes `[card: <title> · <card_id>]` into the agent's input, as if the
+ * pastes `[card: <title> · #<id end>]` into the agent's input, as if the
  * user had pasted it: it joins the draft and is not sent. The agent reads
  * the card with the flowplan `get_card` tool.
  *
@@ -10,12 +10,30 @@
  */
 import type { Terminal } from "@xterm/xterm";
 
-const REF = /\[card: [^\]\n]{1,80} · (card-[A-Za-z0-9_-]{1,64})\]/g;
+// Spaces inside a reference are no-break spaces, so a CLI wrapping its input
+// box never splits one across lines (the chip could not cover it then).
+const NB = "\u00a0";
+const REF = /\[card:[ \u00a0][^\]\n]{1,80}[ \u00a0]·[ \u00a0]#?[A-Za-z0-9_-]{1,64}\]/g;
+
+/** The end of a card's id that no other card in the plan shares: at least 4 characters. */
+export function shortCardId(id: string, siblings: string[] = []) {
+  const others = siblings.filter((candidate) => candidate !== id);
+  if (!others.length && siblings.length) return id.slice(-4);
+  if (!siblings.length) return id;
+  for (let length = 4; length < id.length; length += 1) {
+    const end = id.slice(-length);
+    if (!others.some((candidate) => candidate.endsWith(end))) return end;
+  }
+  return id;
+}
 
 /** The reference text for a card. Brackets and line breaks in the title would break it. */
-export function cardReference(card: { id: string; title: string }) {
-  const title = card.title.replace(/[[\]\r\n\t]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "Untitled";
-  return `[card: ${title} · ${card.id}]`;
+export function cardReference(card: { id: string; title: string }, siblings: string[] = []) {
+  const clean = card.title.replace(/[[\]\r\n\t]/g, " ").replace(/\s+/g, " ").trim() || "Untitled";
+  const title = clean.length > 36 ? `${clean.slice(0, 35).trimEnd()}…` : clean;
+  const short = shortCardId(card.id, siblings);
+  const id = short === card.id ? short : `#${short}`;
+  return `[card: ${title} · ${id}]`.replace(/ /g, NB);
 }
 
 /** What to write to paste text into a program: control characters removed, bracketed when the program asked for it. */
@@ -31,7 +49,7 @@ export function eraseLength(term: Terminal, known: Set<string>) {
   const line = buffer.getLine(buffer.baseY + buffer.cursorY);
   if (!line) return 1;
   const before = line.translateToString(false, 0, buffer.cursorX);
-  const match = /(\[card: [^\]\n]{1,80} · card-[A-Za-z0-9_-]{1,64}\]) ?$/.exec(before);
+  const match = /(\[card:[ \u00a0][^\]\n]{1,80}[ \u00a0]·[ \u00a0]#?[A-Za-z0-9_-]{1,64}\])[ \u00a0]?$/.exec(before);
   if (!match || !known.has(match[1])) return 1;
   return match[0].length;
 }
@@ -58,7 +76,7 @@ export function attachChips(term: Terminal, host: HTMLElement, known: Set<string
     const boxes: string[] = [];
     for (let row = 0; row < term.rows; row += 1) {
       const text = buffer.getLine(buffer.viewportY + row)?.translateToString(false) ?? "";
-      if (!text.includes("[card: ")) continue;
+      if (!text.includes("[card:")) continue;
       for (const match of text.matchAll(REF)) {
         if (!known.has(match[0])) continue;
         boxes.push(`${row}:${match.index}:${match[0].length}`);

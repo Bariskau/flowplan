@@ -482,6 +482,23 @@ fn ordered_cards(plan: &Plan) -> Vec<&Card> {
     cards
 }
 
+/// A card's full id from what an agent passed: the id itself, or (as chat
+/// references show it) a `#` and the id's last characters, when exactly one
+/// card in the plan ends with them.
+fn resolve_card_ref(plan: &Plan, reference: &str) -> String {
+    let wanted = reference.trim().trim_start_matches('#');
+    if plan.steps.iter().any(|card| card.id == wanted) {
+        return wanted.to_string();
+    }
+    if wanted.len() >= 4 {
+        let mut matches = plan.steps.iter().filter(|card| card.id.ends_with(wanted));
+        if let (Some(card), None) = (matches.next(), matches.next()) {
+            return card.id.clone();
+        }
+    }
+    reference.to_string()
+}
+
 fn tool_error(message: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![Content::text(message.into())])
 }
@@ -752,23 +769,24 @@ impl PlannerHandler {
         };
 
         let before_plan = state.plans[plan_index].clone();
+        let card_ref = resolve_card_ref(&before_plan, &params.card_id);
         let removed_title = before_plan
             .steps
             .iter()
-            .find(|card| card.id == params.card_id)
+            .find(|card| card.id == card_ref)
             .map(|card| card.title.clone())
             .unwrap_or_else(|| "Untitled".to_string());
 
         let removed = {
             let plan = &mut state.plans[plan_index];
             let before = plan.steps.len();
-            plan.steps.retain(|card| card.id != params.card_id);
+            plan.steps.retain(|card| card.id != card_ref);
             if plan.steps.len() == before {
                 false
             } else {
                 for card in &mut plan.steps {
                     card.dependencies
-                        .retain(|dependency| dependency != &params.card_id);
+                        .retain(|dependency| dependency != &card_ref);
                 }
                 true
             }
@@ -782,11 +800,11 @@ impl PlannerHandler {
         }
 
         if let Some(plan_positions) = state.positions.get_mut(&params.plan_id) {
-            plan_positions.remove(&params.card_id);
+            plan_positions.remove(&card_ref);
         }
         state
             .feedbacks
-            .retain(|feedback| feedback.card_id != params.card_id);
+            .retain(|feedback| feedback.card_id != card_ref);
         let after_plan = state.plans[plan_index].clone();
         let snapshot_positions = state.positions.get(&params.plan_id).cloned();
         state::save_state(&state);
@@ -894,7 +912,9 @@ impl PlannerHandler {
             return Ok(tool_error(format!("Plan '{plan_id}' not found")));
         };
         let plan_title = plan.title.clone();
-        let Some(card) = plan.steps.iter_mut().find(|card| card.id == card_id) else {
+        let card_id = resolve_card_ref(plan, &card_id);
+        let card_ref = card_id.clone();
+        let Some(card) = plan.steps.iter_mut().find(|card| card.id == card_ref) else {
             return Ok(tool_error(format!(
                 "Card '{card_id}' not found in plan '{plan_id}'"
             )));
@@ -964,7 +984,9 @@ impl PlannerHandler {
         let Some(plan) = state.plans.iter_mut().find(|plan| plan.id == plan_id) else {
             return Ok(tool_error(format!("Plan '{plan_id}' not found")));
         };
-        let Some(card) = plan.steps.iter_mut().find(|card| card.id == card_id) else {
+        let card_id = resolve_card_ref(plan, &card_id);
+        let card_ref = card_id.clone();
+        let Some(card) = plan.steps.iter_mut().find(|card| card.id == card_ref) else {
             return Ok(tool_error(format!(
                 "Card '{card_id}' not found in plan '{plan_id}'"
             )));
@@ -1249,7 +1271,8 @@ impl PlannerHandler {
                 ))
             }
         };
-        let Some(card) = plan.steps.iter_mut().find(|card| card.id == params.card_id) else {
+        let card_ref = resolve_card_ref(plan, &params.card_id);
+        let Some(card) = plan.steps.iter_mut().find(|card| card.id == card_ref) else {
             return Ok(CallToolResult::error(vec![Content::text(format!(
                 "Card '{}' not found in plan '{}'",
                 params.card_id, params.plan_id
@@ -1294,7 +1317,7 @@ impl PlannerHandler {
             ))]));
         }
 
-        stamp_base_hashes(state, &params.plan_id, &params.card_id, &touched);
+        stamp_base_hashes(state, &params.plan_id, &card_ref, &touched);
         let Some(after_plan) = state
             .plans
             .iter()
@@ -1313,7 +1336,7 @@ impl PlannerHandler {
         );
 
         Ok(CallToolResult::success(vec![Content::text(
-            serde_json::json!({ "ok": true, "cardId": params.card_id }).to_string(),
+            serde_json::json!({ "ok": true, "cardId": card_ref }).to_string(),
         )]))
     }
 
@@ -1334,7 +1357,8 @@ impl PlannerHandler {
             return Ok(tool_error(format!("Plan '{}' not found", params.plan_id)));
         };
         let before_plan = plan.clone();
-        let Some(card) = plan.steps.iter_mut().find(|card| card.id == params.card_id) else {
+        let card_ref = resolve_card_ref(plan, &params.card_id);
+        let Some(card) = plan.steps.iter_mut().find(|card| card.id == card_ref) else {
             let ids: Vec<&str> = plan.steps.iter().map(|card| card.id.as_str()).collect();
             return Ok(tool_error(format!(
                 "Card '{}' not found. Cards in this plan: {}",
@@ -1351,7 +1375,7 @@ impl PlannerHandler {
         }
         let touched = merge_file_changes(&mut card.file_changes, vec![params.change]);
         let level = card.file_changes.get(&path).map(|change| change.level());
-        stamp_base_hashes(state, &params.plan_id, &params.card_id, &touched);
+        stamp_base_hashes(state, &params.plan_id, &card_ref, &touched);
         let Some(after_plan) = state
             .plans
             .iter()
@@ -1382,7 +1406,8 @@ impl PlannerHandler {
         let Some(plan) = state.plans.iter().find(|plan| plan.id == params.plan_id) else {
             return Ok(tool_error(format!("Plan '{}' not found", params.plan_id)));
         };
-        let Some(card) = plan.steps.iter().find(|card| card.id == params.card_id) else {
+        let card_ref = resolve_card_ref(plan, &params.card_id);
+        let Some(card) = plan.steps.iter().find(|card| card.id == card_ref) else {
             let ids: Vec<&str> = plan.steps.iter().map(|card| card.id.as_str()).collect();
             return Ok(tool_error(format!(
                 "Card '{}' not found. Cards in this plan: {}",
@@ -1427,7 +1452,8 @@ impl PlannerHandler {
         let before_plan = plan.clone();
         let mut updated = 0u32;
         for (index, card_id) in params.card_ids.iter().enumerate() {
-            if let Some(card) = plan.steps.iter_mut().find(|card| card.id == *card_id) {
+            let card_ref = resolve_card_ref(plan, card_id);
+            if let Some(card) = plan.steps.iter_mut().find(|card| card.id == card_ref) {
                 card.order = index as u32;
                 updated += 1;
             }

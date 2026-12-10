@@ -1,93 +1,321 @@
-import { useState } from "react";
-import { ChatCircleText, FolderOpen, Plus } from "@phosphor-icons/react";
-import type { CliTool, Project } from "../types";
-import Select from "./ui/Select";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { terminals } from "../lib/terminals";
+import { ArrowUp, CaretDown, Folder, FolderPlus, PlugsConnected, Plus, DownloadSimple } from "@phosphor-icons/react";
+import type { CliInfo, CliTool, Project } from "../types";
+import * as api from "../lib/api";
+import DropdownMenu, { DropdownItem, DropdownLabel, DropdownSeparator } from "./ui/DropdownMenu";
 import ProviderLogo from "./ui/ProviderLogo";
 
-const AGENT_LABEL: Record<CliTool, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
+const AGENTS: { tool: CliTool; label: string }[] = [
+  { tool: "claude", label: "Claude Code" },
+  { tool: "codex", label: "Codex" },
+  { tool: "agy", label: "Antigravity" },
+];
+
+/** Three linked cards: what a plan looks like, drawn small. */
+function PlanGlyph() {
+  return (
+    <svg width="132" height="56" viewBox="0 0 132 56" fill="none" aria-hidden className="mx-auto mb-5 block">
+      <path d="M38 17 C52 17 52 28 66 28 M38 39 C52 39 52 28 66 28 M94 28 H100" stroke="rgba(182,156,255,0.4)" strokeWidth="1.25" />
+      <rect x="2" y="8" width="36" height="18" rx="5" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.12)" />
+      <rect x="2" y="8" width="3" height="18" rx="1.5" fill="#7cb4ff" />
+      <rect x="10" y="14" width="18" height="2.5" rx="1.25" fill="rgba(255,255,255,0.3)" />
+      <rect x="10" y="19" width="12" height="2" rx="1" fill="rgba(255,255,255,0.14)" />
+      <rect x="2" y="30" width="36" height="18" rx="5" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.12)" />
+      <rect x="2" y="30" width="3" height="18" rx="1.5" fill="#c4a8ff" />
+      <rect x="10" y="36" width="14" height="2.5" rx="1.25" fill="rgba(255,255,255,0.3)" />
+      <rect x="10" y="41" width="20" height="2" rx="1" fill="rgba(255,255,255,0.14)" />
+      <rect x="66" y="19" width="28" height="18" rx="5" fill="rgba(139,108,255,0.16)" stroke="rgba(182,156,255,0.45)" />
+      <rect x="73" y="25" width="14" height="2.5" rx="1.25" fill="rgba(220,208,255,0.7)" />
+      <rect x="73" y="30" width="9" height="2" rx="1" fill="rgba(220,208,255,0.3)" />
+      <rect x="100" y="19" width="30" height="18" rx="5" fill="none" stroke="rgba(255,255,255,0.14)" strokeDasharray="3 3" />
+    </svg>
+  );
+}
 
 /**
- * What the canvas shows with no plan open: start planning with an agent in
- * a project, or make a plan by hand.
+ * What the canvas shows with nothing to show: a composer. With no plan open,
+ * the person picks a project and an agent plans the work there; in an empty
+ * plan, the message goes to that plan's chat, which adds the cards.
  */
 export default function EmptyStart({
   connected,
   desktop,
   projects,
   defaultAgent,
-  onPlanWithAgent,
+  onStart,
   onChooseFolder,
   onNewPlan,
+  onConnectAgent,
+  onInstallAgent,
+  plan,
+  onAddCard,
+  onShowChat,
 }: {
   connected: boolean;
   desktop: boolean;
   projects: Project[];
   defaultAgent: CliTool;
-  onPlanWithAgent: (projectId: string) => void;
-  onChooseFolder: () => void;
+  /** Starts the planning chat; `projectId` null asks for a folder first. */
+  onStart: (projectId: string | null, tool: CliTool, message: string) => void;
+  /** Asks for a folder and adds it as a project; resolves to its id. */
+  onChooseFolder: () => Promise<string | null>;
   onNewPlan: (projectId: string | null) => void;
+  /** Shows how to connect an agent the person already runs elsewhere. */
+  onConnectAgent: () => void;
+  /** Opens the agent settings, which show how to install one. */
+  onInstallAgent: () => void;
+  /** Set when an open plan has no cards: the composer fills that plan. */
+  plan?: { id: string; title: string; projectName: string | null };
+  onAddCard?: () => void;
+  /** Brings the agent panel up on this session. */
+  onShowChat: (sessionId: string) => void;
 }) {
   const recent = [...projects].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
-  const [projectId, setProjectId] = useState(recent[0]?.id ?? "");
-  const chosen = recent.find((project) => project.id === projectId) ?? recent[0];
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const project = recent.find((candidate) => candidate.id === projectId) ?? recent[0] ?? null;
+  const projectLabel = plan ? plan.projectName : project?.name;
+  // The chat already working on this: the project's planning chat, or the plan's chat.
+  useSyncExternalStore(terminals.subscribe, terminals.getVersion);
+  const working = plan ? terminals.chatTarget(plan.id) : project ? terminals.projectChat(project.id) : null;
+  const workingLabel = working ? (AGENTS.find((candidate) => candidate.tool === working.info.tool)?.label ?? "The agent") : null;
+  const [tool, setTool] = useState<CliTool>(defaultAgent);
+  const [installed, setInstalled] = useState<CliInfo[] | null>(null);
+  const [text, setText] = useState("");
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!desktop) return;
+    let alive = true;
+    api
+      .detectCliTools()
+      .then((tools) => alive && setInstalled(tools))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [desktop]);
+
+  useEffect(() => setTool(defaultAgent), [defaultAgent]);
+  useEffect(() => {
+    if (connected && desktop) inputRef.current?.focus({ preventScroll: true });
+  }, [connected, desktop]);
+
+  // Until detection answers, every agent counts as installed.
+  const isInstalled = (candidate: CliTool) => installed?.find((info) => info.tool === candidate)?.installed ?? true;
+  const available = AGENTS.filter((candidate) => isInstalled(candidate.tool));
+  const agent = available.find((candidate) => candidate.tool === tool) ?? available[0] ?? null;
+  const ready = text.trim().length > 0 && agent !== null;
+
+  const send = () => {
+    if (!ready) return;
+    if (!agent) return;
+    onStart(project?.id ?? null, agent.tool, text.trim());
+    setText("");
+  };
+
+  const chooseFolder = async () => {
+    const id = await onChooseFolder();
+    if (id) setProjectId(id);
+  };
 
   if (!connected) {
     return <div className="flex h-full items-center justify-center text-[13px] text-white/40">Waiting for the MCP server…</div>;
   }
 
-  return (
-    <div className="flex h-full items-center justify-center px-6">
-      <div className="w-full max-w-[420px] text-center">
-        <div className="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-[14px] bg-[#b69cff]/12 text-[#cdb8ff] shadow-[inset_0_0_0_1px_rgba(182,156,255,0.22)]">
-          <ChatCircleText size={22} weight="fill" />
-        </div>
-        <h2 className="m-0 text-[17px] font-semibold tracking-[-0.015em] text-white/95">Plan your next change</h2>
-        <p className="mx-auto mb-5 mt-1.5 max-w-[340px] text-[13px] leading-relaxed text-white/50">
-          Tell an agent what you want to build. It reads the code and lays the work out as cards here, for you to review before
-          anything runs.
-        </p>
-
-        {desktop && chosen ? (
-          <div className="flex flex-col gap-2 rounded-[16px] bg-white/[0.035] p-3 text-left shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]">
-            <label className="px-0.5 text-[11px] font-medium text-white/45">Project</label>
-            <Select
-              aria-label="Project"
-              value={chosen.id}
-              onChange={setProjectId}
-              options={recent.map((project) => ({ value: project.id, label: project.name, description: project.path }))}
-            />
-            <button
-              type="button"
-              onClick={() => onPlanWithAgent(chosen.id)}
-              className="mt-1 flex h-9 items-center justify-center gap-2 rounded-[10px] border-none bg-[#8b6cff] text-[13px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition-colors hover:bg-[#9a7dff]"
-            >
-              <ProviderLogo tool={defaultAgent} size={14} />
-              Plan with {AGENT_LABEL[defaultAgent]}
+  // No agent on this computer: plan by hand, connect one elsewhere, or install one.
+  if (desktop && installed !== null && available.length === 0) {
+    return (
+      <div className="flex h-full items-center justify-center px-8 pb-[8vh]">
+        <div className="pointer-events-auto w-full max-w-[440px] text-center">
+          <PlanGlyph />
+          <h2 className="m-0 text-[22px] font-semibold tracking-[-0.025em] text-white/92">
+            {plan ? "Add the first card" : "Lay out a plan"}
+          </h2>
+          <p className="mx-auto mb-6 mt-1.5 max-w-[380px] text-[13px] leading-relaxed text-white/45">
+            No coding agent is installed on this computer, so you plan by hand. Connect an agent you use elsewhere, or install
+            one, to have it write the cards and run them.
+          </p>
+          <button
+            type="button"
+            onClick={() => (plan ? onAddCard?.() : onNewPlan(project?.id ?? null))}
+            className="fp-empty-primary"
+          >
+            <Plus size={13} weight="bold" />
+            {plan ? "Add a card" : "New plan"}
+          </button>
+          <div className="mt-4 flex items-center justify-center gap-5">
+            <button type="button" onClick={onConnectAgent} className="fp-empty-link">
+              <PlugsConnected size={13} /> Connect an agent with MCP
+            </button>
+            <button type="button" onClick={onInstallAgent} className="fp-empty-link">
+              <DownloadSimple size={13} /> Install an agent
             </button>
           </div>
-        ) : desktop ? (
-          <button
-            type="button"
-            onClick={onChooseFolder}
-            className="mx-auto flex h-9 items-center justify-center gap-2 rounded-[10px] border-none bg-[#8b6cff] px-4 text-[13px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition-colors hover:bg-[#9a7dff]"
-          >
-            <FolderOpen size={15} weight="fill" />
-            Choose a project folder
-          </button>
-        ) : null}
+        </div>
+      </div>
+    );
+  }
 
-        <div className="mt-3 flex items-center justify-center gap-3 text-[12px]">
-          {desktop && chosen && (
-            <button type="button" onClick={onChooseFolder} className="border-none bg-transparent p-0 text-white/45 hover:text-white/80">
-              Another folder…
+  if (!desktop) {
+    return (
+      <div className="pointer-events-auto flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+        <PlanGlyph />
+        <h2 className="m-0 text-[19px] font-semibold tracking-[-0.02em] text-white/92">{plan ? "This plan has no cards yet" : "No plan open"}</h2>
+        <p className="m-0 max-w-[360px] text-[13px] leading-relaxed text-white/45">
+          {plan
+            ? "Ask your coding agent to add cards to it, or add the first one yourself."
+            : "Ask your coding agent to plan a change in FlowPlan, or pick a plan from the sidebar."}
+        </p>
+        <button type="button" onClick={() => (plan ? onAddCard?.() : onNewPlan(null))} className="fp-empty-link">
+          <Plus size={11} weight="bold" /> {plan ? "Add a card" : "Make a plan by hand"}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full items-center justify-center px-8 pb-[8vh]">
+      <div className="pointer-events-auto w-full max-w-[600px]">
+        <PlanGlyph />
+        <h2 className="m-0 text-center text-[22px] font-semibold tracking-[-0.025em] text-white/92">
+          {plan ? "What goes in this plan?" : "What should we plan?"}
+        </h2>
+        <p className="m-0 mb-6 mt-1.5 text-center text-[13px] text-white/42">
+          {plan
+            ? "Describe the work. The plan's chat reads the code and adds the cards here."
+            : "An agent reads the code and lays the work out as cards. Nothing runs until you say so."}
+        </p>
+
+        {working && workingLabel ? (
+          <div className="fp-composer flex-row items-center gap-3.5 px-4 py-3.5" style={{ cursor: "default" }}>
+            <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-white/[0.06]">
+              <ProviderLogo tool={working.info.tool as CliTool} size={17} />
+              <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[#5ee38f] shadow-[0_0_0_2px_#26272d,0_0_8px_rgba(94,227,143,0.7)]" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13.5px] font-semibold text-white/90">
+                {plan ? `${workingLabel} is working on this plan` : `${workingLabel} is planning in ${projectLabel}`}
+              </span>
+              <span className="block text-[12px] leading-snug text-white/45">
+                {plan ? "Cards appear here as it adds them." : "The plan opens here as soon as it is created."} Reply to it in the chat.
+              </span>
+            </span>
+            <button type="button" onClick={() => onShowChat(working.info.id)} className="fp-empty-secondary shrink-0">
+              Show chat
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => onNewPlan(chosen?.id ?? null)}
-            className="inline-flex items-center gap-1 border-none bg-transparent p-0 text-white/45 hover:text-white/80"
-          >
-            <Plus size={11} weight="bold" /> Make a plan by hand
+          </div>
+        ) : (
+        <form
+          className="fp-composer"
+          onSubmit={(event) => {
+            event.preventDefault();
+            send();
+          }}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              event.preventDefault();
+              inputRef.current?.focus();
+            }
+          }}
+        >
+          <textarea
+            ref={inputRef}
+            value={text}
+            rows={3}
+            aria-label="Describe the change"
+            placeholder={projectLabel ? `Describe a change in ${projectLabel}…` : "Describe a change…"}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                send();
+              }
+            }}
+            className="fp-composer-input"
+          />
+          <div className="flex items-center gap-1 px-2 pb-2">
+            {plan ? (
+              plan.projectName && (
+                <span className="fp-composer-chip pointer-events-none" title="The plan's project">
+                  <Folder size={13} weight="fill" className="text-white/45" />
+                  <span className="max-w-[180px] truncate">{plan.projectName}</span>
+                </span>
+              )
+            ) : (
+            <DropdownMenu
+              className="w-[280px]"
+              trigger={
+                <button type="button" className="fp-composer-chip" aria-label="Project">
+                  <Folder size={13} weight="fill" className="text-white/45" />
+                  <span className="max-w-[180px] truncate">{project?.name ?? "Choose a folder"}</span>
+                  <CaretDown size={9} weight="bold" className="text-white/35" />
+                </button>
+              }
+            >
+              {recent.length > 0 && <DropdownLabel>Project</DropdownLabel>}
+              {recent.map((candidate) => (
+                <DropdownItem
+                  key={candidate.id}
+                  label={candidate.name}
+                  description={candidate.path}
+                  checked={candidate.id === project?.id}
+                  onClick={() => setProjectId(candidate.id)}
+                />
+              ))}
+              {recent.length > 0 && <DropdownSeparator />}
+              <DropdownItem icon={<FolderPlus size={14} />} label="Open folder…" onClick={() => void chooseFolder()} />
+            </DropdownMenu>
+            )}
+
+            <DropdownMenu
+              className="w-[220px]"
+              trigger={
+                <button type="button" className="fp-composer-chip" aria-label="Agent">
+                  {agent && <ProviderLogo tool={agent.tool} size={13} />}
+                  <span className={agent ? "" : "text-[#ffb86b]"}>{agent?.label ?? "No agent installed"}</span>
+                  <CaretDown size={9} weight="bold" className="text-white/35" />
+                </button>
+              }
+            >
+              <DropdownLabel>Agent</DropdownLabel>
+              {AGENTS.map((candidate) => (
+                <DropdownItem
+                  key={candidate.tool}
+                  icon={<ProviderLogo tool={candidate.tool} size={14} />}
+                  label={candidate.label}
+                  description={isInstalled(candidate.tool) ? undefined : "Not installed"}
+                  disabled={!isInstalled(candidate.tool)}
+                  checked={candidate.tool === agent?.tool}
+                  onClick={() => setTool(candidate.tool)}
+                />
+              ))}
+              <DropdownSeparator />
+              <DropdownItem icon={<PlugsConnected size={14} />} label="Use my own agent…" description="Connect it to FlowPlan's MCP" onClick={onConnectAgent} />
+            </DropdownMenu>
+
+            <button
+              type="submit"
+              disabled={!ready}
+              aria-label={agent ? `Plan with ${agent.label}` : "Plan"}
+              title={agent ? `Plan with ${agent.label} (↩)` : "Install an agent, or connect yours with MCP"}
+              className="fp-composer-send ml-auto"
+            >
+              <ArrowUp size={15} weight="bold" />
+            </button>
+          </div>
+        </form>
+        )}
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-1.5">
+          <span className="whitespace-nowrap text-[12px] text-white/38">
+            {agent ? (plan ? "Using an agent elsewhere? " : "Already working in an agent? ") : "No agent is installed here. "}
+            <button type="button" onClick={onConnectAgent} className="fp-empty-link !text-[#b9a4ff] hover:!text-[#d4c6ff]">
+              Connect it with MCP
+            </button>
+          </span>
+          <button type="button" onClick={() => (plan ? onAddCard?.() : onNewPlan(project?.id ?? null))} className="fp-empty-link shrink-0">
+            <Plus size={11} weight="bold" /> {plan ? "Add a card by hand" : "Plan by hand"}
           </button>
         </div>
       </div>

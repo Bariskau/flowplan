@@ -412,6 +412,7 @@ export default function App() {
   const [newPlanModal, setNewPlanModal] = useState(false);
   const [newCardModal, setNewCardModal] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<"profile" | "agents" | "mcp" | "collab">("profile");
   const [connectModalOpen, setConnectModalOpen] = useState(false);
   const [toast, setToast] = useState<{ text: string; file: string; error?: boolean } | null>(null);
   const [rejoinPrompt, setRejoinPrompt] = useState<{ draft: ConnectPlanDraft; fork: DisconnectedFork } | null>(null);
@@ -1762,6 +1763,8 @@ export default function App() {
     openTerminal: () => setTerminalOpen(true),
     refresh: () => pollNowRef.current(),
   });
+  const planRunStateRef = useRef(planRun.state);
+  planRunStateRef.current = planRun.state;
   // An empty chat with an agent about one plan; cards clicked while it is
   // open are pasted into it as references.
   const openPlanChat = useCallback(
@@ -1792,7 +1795,11 @@ export default function App() {
       if (!chat || !card) return;
       terminals.setActive(chat.info.id);
       setTerminalOpen(true);
-      terminals.addCardReference(chat.info.id, card);
+      terminals.addCardReference(
+        chat.info.id,
+        card,
+        (plansRef.current.find((candidate) => candidate.id === activePlanIdRef.current)?.steps ?? []).map((step) => step.id),
+      );
     },
     [planChatId],
   );
@@ -1800,10 +1807,10 @@ export default function App() {
   // A chat in a project with no plan yet: the agent plans the work, and the
   // plan it creates opens here with the chat linked to it.
   const startProjectChat = useCallback(
-    async (projectId: string, tool: CliTool) => {
+    async (projectId: string, tool: CliTool, message?: string) => {
       setTerminalOpen(true);
       try {
-        await terminals.openProjectChat(projectId, tool);
+        await terminals.openProjectChat(projectId, tool, message);
       } catch (error) {
         showToast(`Could not start ${TOOL_LABEL[tool]}`, error instanceof Error ? error.message : String(error), true);
       }
@@ -1812,12 +1819,12 @@ export default function App() {
   );
 
   const handlePlanWithAgent = useCallback(
-    async (projectId?: string | null) => {
+    async (projectId?: string | null, tool: CliTool = getDefaultAgent(), message?: string) => {
       // undefined: the open plan's project; null: ask for a folder.
       const fromPlan =
         projectId === undefined ? plansRef.current.find((candidate) => candidate.id === activePlanIdRef.current)?.projectId : null;
       const target = projectId || fromPlan || (await chooseProjectFolder("Choose the project to plan in"));
-      if (target) await startProjectChat(target, getDefaultAgent());
+      if (target) await startProjectChat(target, tool, message);
     },
     [chooseProjectFolder, startProjectChat],
   );
@@ -1848,7 +1855,11 @@ export default function App() {
       const lead = type === "question" ? "A question about" : type === "directive" ? "An instruction for" : "An issue with";
       setTerminalOpen(true);
       terminals
-        .ask(planId, getDefaultAgent(), `${lead} ${cardReference(card)}: ${text}`)
+        .ask(
+          planId,
+          getDefaultAgent(),
+          `${lead} ${cardReference(card, plansRef.current.find((candidate) => candidate.id === planId)?.steps.map((step) => step.id))}: ${text}`,
+        )
         .catch((error) => showToast("Could not reach the chat", error instanceof Error ? error.message : String(error), true));
     },
     [showToast],
@@ -1857,10 +1868,17 @@ export default function App() {
   const handleRunCard = useCallback(
     (cardId: string) => {
       const planId = activePlanIdRef.current;
-      if (planId) void runFlow.requestRun(planId, cardId);
+      if (!planId) return;
+      // While the whole plan runs, cards start in its order; a card started by
+      // hand alongside would race it. Its own live session can still be opened.
+      if (planRunStateRef.current?.planId === planId && !terminals.findByCard(cardId)) {
+        showToast("The plan is running", "Cards run one after another until it finishes. Stop the plan run to run a card on its own.", true);
+        return;
+      }
+      void runFlow.requestRun(planId, cardId);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [runFlow.requestRun],
+    [runFlow.requestRun, showToast],
   );
 
   // Terminals that kept running while the window reloaded.
@@ -1939,7 +1957,10 @@ export default function App() {
     [projects],
   );
   const handleNewCard = useCallback(() => setNewCardModal(true), []);
-  const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
+  const handleOpenSettings = useCallback(() => {
+    setSettingsSection("profile");
+    setSettingsOpen(true);
+  }, []);
   const handleOpenConnectModal = useCallback(() => {
     setConnectModalOpen(true);
   }, []);
@@ -2563,9 +2584,21 @@ export default function App() {
             desktop={api.isDesktop()}
             projects={projects}
             defaultAgent={defaultAgent}
-            onPlanWithAgent={(projectId) => void handlePlanWithAgent(projectId)}
-            onChooseFolder={() => void handlePlanWithAgent(null)}
+            onStart={(projectId, tool, message) => void handlePlanWithAgent(projectId, tool, message)}
+            onChooseFolder={() => chooseProjectFolder("Choose the project to plan in")}
             onNewPlan={(projectId) => handleNewPlan(projectId)}
+            onConnectAgent={() => {
+              setSettingsSection("mcp");
+              setSettingsOpen(true);
+            }}
+            onInstallAgent={() => {
+              setSettingsSection("agents");
+              setSettingsOpen(true);
+            }}
+            onShowChat={(sessionId) => {
+              terminals.setActive(sessionId);
+              setTerminalOpen(true);
+            }}
           />
         ) : (
           <div className="absolute inset-0">
@@ -2596,6 +2629,38 @@ export default function App() {
               projectNames={projectNames}
             />
             </div>
+            {plan.steps.length === 0 && !canvasReadOnly && (
+              <div className="pointer-events-none absolute inset-0">
+                <EmptyStart
+                  connected={connected}
+                  desktop={api.isDesktop()}
+                  projects={projects}
+                  defaultAgent={defaultAgent}
+                  plan={{ id: plan.id, title: plan.title, projectName: projects.find((candidate) => candidate.id === plan.projectId)?.name ?? null }}
+                  onStart={(_projectId, tool, message) => {
+                    setTerminalOpen(true);
+                    terminals
+                      .ask(plan.id, tool, message)
+                      .catch((error) => showToast("Could not reach the chat", error instanceof Error ? error.message : String(error), true));
+                  }}
+                  onChooseFolder={() => Promise.resolve(null)}
+                  onNewPlan={() => {}}
+                  onAddCard={handleNewCard}
+                  onConnectAgent={() => {
+                    setSettingsSection("mcp");
+                    setSettingsOpen(true);
+                  }}
+                  onInstallAgent={() => {
+                    setSettingsSection("agents");
+                    setSettingsOpen(true);
+                  }}
+                  onShowChat={(sessionId) => {
+                    terminals.setActive(sessionId);
+                    setTerminalOpen(true);
+                  }}
+                />
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -2637,6 +2702,12 @@ export default function App() {
                     running: planRun.state?.planId === plan.id,
                     settled: planRun.progress.settled,
                     total: planRun.progress.total,
+                    blocked:
+                      plan.steps.length === 0
+                        ? "Add cards to run the plan"
+                        : plan.steps.some((step) => step.run?.status === "running")
+                          ? "A card is running. Run the plan once it finishes."
+                          : null,
                     onStart: (tool) => {
                       if (planRun.state) {
                         showToast("A plan is already running", "Stop it before running another one.", true);
@@ -2989,6 +3060,7 @@ export default function App() {
           onSave={handleSaveProfile}
           onOpenTerminal={() => setTerminalOpen(true)}
           projects={projects}
+          initialSection={settingsSection}
         />
       )}
 

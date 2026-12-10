@@ -419,8 +419,15 @@ html.fp-vibrancy .fp-shell {
   box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.06);
   transition: width 0.3s cubic-bezier(0.32, 0.72, 0, 1);
 }
+/* A thin tint over the window's sidebar material: the desktop shows through,
+   blurred, with a soft sheen at the top and a light edge against the canvas. */
 html.fp-vibrancy .fp-sidebar {
-  background: rgba(30, 31, 36, 0.55);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0) 38%),
+    rgba(26, 27, 32, 0.26);
+  box-shadow:
+    inset -1px 0 0 rgba(255, 255, 255, 0.07),
+    inset 1px 0 0 rgba(255, 255, 255, 0.03);
 }
 .fp-sidebar-inner {
   height: 100%;
@@ -931,6 +938,15 @@ button.fp-card-file:hover {
   background: rgba(255, 255, 255, 0.07);
   color: #fff;
 }
+.fp-split-main:disabled,
+.fp-split-caret:disabled {
+  background: transparent;
+  color: rgba(255, 255, 255, 0.3);
+}
+.fp-split-main:disabled svg {
+  color: currentColor;
+  opacity: 0.6;
+}
 .fp-split-main[aria-pressed="true"] {
   background: rgba(255, 255, 255, 0.12);
   color: #fff;
@@ -1123,5 +1139,176 @@ mark.fp-word-removed {
 @container canvas (max-width: 460px) {
   .fp-selection-bar {
     bottom: 56px !important;
+  }
+}
+
+/* ---- Empty canvas composer ---- */
+@layer components {
+  .fp-composer {
+    display: flex;
+    flex-direction: column;
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.045);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+      0 18px 50px -20px rgba(0, 0, 0, 0.6);
+    cursor: text;
+    transition: box-shadow 0.16s ease, background 0.16s ease;
+  }
+  .fp-composer:focus-within {
+    background: rgba(255, 255, 255, 0.055);
+    box-shadow:
+      inset 0 0 0 1px rgba(182, 156, 255, 0.38),
+      0 0 0 4px rgba(139, 108, 255, 0.1),
+      0 18px 50px -20px rgba(0, 0, 0, 0.6);
+  }
+  .fp-composer-input {
+    resize: none;
+    border: none;
+    outline: none;
+    background: transparent;
+    padding: 16px 18px 6px;
+    min-height: 92px;
+    max-height: 260px;
+    field-sizing: content;
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.55;
+    color: rgba(255, 255, 255, 0.92);
+  }
+  .fp-composer-input::placeholder {
+    color: rgba(255, 255, 255, 0.3);
+  }
+  .fp-composer-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 9px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.68);
+    cursor: default;
+    transition: background 0.12s ease, color 0.12s ease;
+  }
+  .fp-composer-chip:hover,
+  [data-open] > .fp-composer-chip {
+    background: rgba(255, 255, 255, 0.07);
+    color: rgba(255, 255, 255, 0.92);
+  }
+  .fp-composer-send {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border: none;
+    border-radius: 999px;
+    background: #8b6cff;
+    color: white;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    transition: background 0.12s ease, opacity 0.12s ease, transform 0.12s ease;
+  }
+  .fp-composer-send:hover:not(:disabled) {
+    background: #9a7dff;
+  }
+  .fp-composer-send:active:not(:disabled) {
+    transform: scale(0.94);
+  }
+  .fp-composer-send:disabled {
+    background: rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.35);
+    box-shadow: none;
+  }
+  .fp-empty-primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 34px;
+    padding: 0 16px;
+    border: none;
+    border-radius: 10px;
+    background: #8b6cff;
+    color: white;
+    font-size: 13px;
+    font-weight: 600;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 6px 18px -6px rgba(139, 108, 255, 0.6);
+    transition: background 0.12s ease, transform 0.12s ease;
+  }
+  .fp-empty-primary:hover {
+    background: #9a7dff;
+  }
+  .fp-empty-primary:active {
+    transform: scale(0.97);
+  }
+  .fp-empty-secondary {
+    height: 28px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.88);
+    font-size: 12.5px;
+    font-weight: 500;
+    transition: background 0.12s ease;
+  }
+  .fp-empty-secondary:hover {
+    background: rgba(255, 255, 255, 0.13);
+  }
+  .fp-empty-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: none;
+    background: transparent;
+    padding: 0;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.45);
+    transition: color 0.12s ease;
+  }
+  .fp-empty-link:hover {
+    color: rgba(255, 255, 255, 0.85);
+  }
+}
+
+/* ---- A session that ended ---- */
+@layer components {
+  .fp-ended {
+    border-radius: 14px;
+    background: rgba(40, 41, 47, 0.92);
+    backdrop-filter: blur(18px) saturate(1.4);
+    -webkit-backdrop-filter: blur(18px) saturate(1.4);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 14px 36px -10px rgba(0, 0, 0, 0.6);
+    animation: fp-menu-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .fp-ended-primary,
+  .fp-ended-secondary {
+    height: 28px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 500;
+    transition: background 0.12s ease, opacity 0.12s ease;
+  }
+  .fp-ended-primary {
+    background: #8b6cff;
+    color: white;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  }
+  .fp-ended-primary:hover:not(:disabled) {
+    background: #9a7dff;
+  }
+  .fp-ended-primary:disabled {
+    opacity: 0.6;
+  }
+  .fp-ended-secondary {
+    background: rgba(255, 255, 255, 0.07);
+    color: rgba(255, 255, 255, 0.8);
+  }
+  .fp-ended-secondary:hover {
+    background: rgba(255, 255, 255, 0.12);
   }
 }

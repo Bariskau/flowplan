@@ -17,6 +17,8 @@ use crate::state::{AppState, Card, CliTool, Plan, RunStatus};
 pub const MCP_URL: &str = "http://127.0.0.1:3100/mcp";
 pub const EXECUTE_GUIDE: &str = include_str!("../resources/prompts/execute.md");
 pub const CHAT_GUIDE: &str = include_str!("../resources/prompts/chat.md");
+/// How to plan from an idea: learn the code, interview the user, confirm, build.
+pub const PLAN_GUIDE: &str = include_str!("../resources/prompts/plan.md");
 const TOKEN_ENV: &str = "FLOWPLAN_SESSION_TOKEN";
 
 /// What a terminal session runs.
@@ -93,6 +95,8 @@ pub fn login_path() -> &'static str {
         let home = dirs::home_dir().unwrap_or_default();
         let extra = [
             home.join(".local/bin"),
+            home.join(".npm-global/bin"),
+            home.join(".bun/bin"),
             PathBuf::from("/opt/homebrew/bin"),
             PathBuf::from("/usr/local/bin"),
         ]
@@ -118,7 +122,14 @@ pub fn user_shell() -> String {
     std::env::var("SHELL")
         .ok()
         .filter(|shell| Path::new(shell).is_file())
-        .unwrap_or_else(|| "/bin/zsh".to_string())
+        .or_else(|| {
+            // macOS ships zsh; many Linux systems have only bash or sh.
+            ["/bin/zsh", "/bin/bash", "/usr/bin/bash", "/bin/sh"]
+                .into_iter()
+                .find(|shell| Path::new(shell).is_file())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "/bin/sh".to_string())
 }
 
 pub fn find_binary(name: &str) -> Option<PathBuf> {
@@ -292,7 +303,7 @@ pub fn first_message(state: &AppState, plan: &Plan, card: &Card, cwd: &str) -> S
         for path in paths {
             match card.file_changes.get(path) {
                 Some(change) => out.push_str(&format!(
-                    "- {path} ({}; the card has a proposed version, read it with get_cards)\n",
+                    "- {path} ({}; the card has a proposed version, read it with get_card)\n",
                     change.change_type
                 )),
                 None => out.push_str(&format!("- {path}\n")),
@@ -319,6 +330,40 @@ pub fn first_message(state: &AppState, plan: &Plan, card: &Card, cwd: &str) -> S
                 .filter(|s| !s.trim().is_empty())
             {
                 out.push_str(&format!(": {}", summary.trim()));
+            }
+            out.push('\n');
+        }
+    }
+    // Other cards running in the same folder right now: their agents edit the
+    // same working tree, so this one has to stay clear of their files.
+    let project = card.project_id.as_deref().or(plan.project_id.as_deref());
+    let alongside: Vec<(&Plan, &Card)> = state
+        .plans
+        .iter()
+        .flat_map(|other_plan| other_plan.steps.iter().map(move |other| (other_plan, other)))
+        .filter(|(other_plan, other)| {
+            other.id != card.id
+                && other.run.status == RunStatus::Running
+                && project.is_some()
+                && other.project_id.as_deref().or(other_plan.project_id.as_deref()) == project
+        })
+        .collect();
+    if !alongside.is_empty() {
+        out.push_str(
+            "\n## Running at the same time in this folder\n\
+             Other agents are working in this same working tree now. Leave the files they change alone; \
+             if this card truly needs one of them, make the smallest change and name it in your complete_card summary. \
+             Never revert or reformat changes you did not make, and expect the build or tests to see their half-done work.\n",
+        );
+        for (other_plan, other) in alongside {
+            let mut files: Vec<&str> = other.file_changes.keys().map(String::as_str).collect();
+            files.sort_unstable();
+            out.push_str(&format!("- {}", other.title));
+            if other_plan.id != plan.id {
+                out.push_str(&format!(" (plan: {})", other_plan.title));
+            }
+            if !files.is_empty() {
+                out.push_str(&format!(": changes {}", files.join(", ")));
             }
             out.push('\n');
         }
@@ -358,10 +403,18 @@ pub struct CardRunRequest<'a> {
 
 /// The chat guide with the plan it is about.
 pub fn chat_guide(plan: &Plan, cwd: &str) -> String {
-    format!(
+    let mut guide = format!(
         "{CHAT_GUIDE}\n## This conversation\n\nPlan: {} (plan_id: {})\nProject folder: {}\n",
         plan.title, plan.id, cwd
-    )
+    );
+    if plan.steps.is_empty() {
+        // An empty plan is planned the same way as a new one, into this plan.
+        guide.push_str(&format!(
+            "\nThis plan has no cards yet. Plan the user's request into it (skip create_plan; add the cards to plan_id {}).\n\n{PLAN_GUIDE}",
+            plan.id
+        ));
+    }
+    guide
 }
 
 /// FlowPlan's skills, for agents that load them from the workspace.
@@ -386,11 +439,10 @@ pub fn project_chat_guide(cwd: &str) -> String {
     format!(
         "{CHAT_GUIDE}\n## This conversation\n\n\
          There is no plan yet. Project folder: {cwd}\n\n\
-         When the user describes work to do, plan it before you change code: look at the code it touches, then call \
-         create_plan with project_path \"{cwd}\", add every card with one add_cards call, and run validate_plan \
-         (flowplan://guide/planning has the details). FlowPlan opens the new plan on the user's screen and links this \
-         conversation to it, so card references from then on are about that plan. Then stop and let the user review it; \
-         run cards only when they ask. If they only want a question answered, answer it without making a plan.\n"
+         The user opened this chat to plan a change in this project. Do not change code here: plan it. Call create_plan \
+         with project_path \"{cwd}\". FlowPlan opens the new plan on the user's screen and links this conversation to \
+         it, so card references from then on are about that plan. If the user only wants a question answered, answer it \
+         without making a plan.\n\n{PLAN_GUIDE}"
     )
 }
 

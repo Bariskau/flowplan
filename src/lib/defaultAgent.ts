@@ -25,3 +25,50 @@ export function useDefaultAgent(): CliTool {
     getDefaultAgent,
   );
 }
+
+/* ---- Which agents this computer has ---- */
+
+let installed: CliTool[] | null = null;
+let detecting: Promise<void> | null = null;
+const installedListeners = new Set<() => void>();
+
+/** Looks the agents up again (after an install, say). */
+export function refreshInstalledAgents(): Promise<void> {
+  detecting = import("./api")
+    .then(async (api) => {
+      if (!api.isDesktop()) {
+        installed = [];
+        return;
+      }
+      const tools = await api.detectCliTools();
+      installed = tools.filter((info) => info.installed).map((info) => info.tool);
+    })
+    .catch(() => {
+      installed = installed ?? [...TOOLS];
+    })
+    .finally(() => installedListeners.forEach((listener) => listener()));
+  return detecting;
+}
+
+/** The installed agents, in menu order; null until the first lookup ends. */
+export function useInstalledAgents(): CliTool[] | null {
+  return useSyncExternalStore(
+    (listener) => {
+      installedListeners.add(listener);
+      if (!detecting) void refreshInstalledAgents();
+      return () => installedListeners.delete(listener);
+    },
+    () => installed,
+  );
+}
+
+/**
+ * The agent to use without asking: the default when it is installed, else the
+ * first installed one, else null. Until the lookup ends, the default.
+ */
+export function useAvailableAgent(): CliTool | null {
+  const preferred = useDefaultAgent();
+  const list = useInstalledAgents();
+  if (list === null) return preferred;
+  return list.includes(preferred) ? preferred : (TOOLS.find((tool) => list.includes(tool)) ?? null);
+}

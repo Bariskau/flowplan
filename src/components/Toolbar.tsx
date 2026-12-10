@@ -22,7 +22,7 @@ import {
 import type { CliTool, Plan, Project, ProjectHealth } from "../types";
 import DropdownMenu, { DropdownItem, DropdownLabel, DropdownSeparator } from "./ui/DropdownMenu";
 import { toolIcon } from "./TerminalPanel";
-import { useDefaultAgent } from "../lib/defaultAgent";
+import { useAvailableAgent, useDefaultAgent, useInstalledAgents } from "../lib/defaultAgent";
 
 const AGENTS: CliTool[] = ["claude", "codex", "agy"];
 const AGENT_LABEL: Record<CliTool, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
@@ -40,6 +40,8 @@ interface ToolbarProps {
     total: number;
     onStart: (tool: CliTool) => void;
     onStop: () => void;
+    /** Why the plan can't run now (no cards, a card already running), or null. */
+    blocked: string | null;
     /** Opens an empty agent chat about this plan. */
     onOpenChat: (tool: CliTool) => void;
   };
@@ -179,7 +181,13 @@ function Toolbar({
   onRevealProject,
   presence,
 }: ToolbarProps) {
-  const defaultAgent = useDefaultAgent();
+  const preferredAgent = useDefaultAgent();
+  const installed = useInstalledAgents();
+  const availableAgent = useAvailableAgent();
+  // With nothing installed the label still names the preferred agent.
+  const defaultAgent = availableAgent ?? preferredAgent;
+  const isInstalled = (tool: CliTool) => installed === null || installed.includes(tool);
+  const runBlocked = planRun ? (planRun.blocked ?? (availableAgent ? null : "No agent is installed. Add one in Settings → Agents.")) : null;
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2.5" data-tauri-drag-region="deep">
       {/* Leading: where the plan lives, and its name */}
@@ -238,8 +246,9 @@ function Toolbar({
             <button
               type="button"
               className="fp-split-main"
+              disabled={!!runBlocked}
               onClick={() => planRun.onStart(defaultAgent)}
-              title={`Run every card in dependency order with ${AGENT_LABEL[defaultAgent]}`}
+              title={runBlocked ?? `Run every card in dependency order with ${AGENT_LABEL[defaultAgent]}`}
             >
               <Play size={12} weight="fill" className="text-[#30d158]" />
               <span className="fp-narrow-hide">Run plan</span>
@@ -247,7 +256,7 @@ function Toolbar({
             <DropdownMenu
               align="right"
               trigger={
-                <button type="button" className="fp-split-caret" aria-label="Run plan with another agent" title="Run with…">
+                <button type="button" className="fp-split-caret" disabled={!!runBlocked} aria-label="Run plan with another agent" title="Run with…">
                   <CaretDown size={11} weight="bold" />
                 </button>
               }
@@ -258,7 +267,8 @@ function Toolbar({
                   key={tool}
                   icon={toolIcon(tool, 14)}
                   label={AGENT_LABEL[tool]}
-                  description={tool === defaultAgent ? "Default" : undefined}
+                  description={!isInstalled(tool) ? "Not installed" : tool === defaultAgent ? "Default" : undefined}
+                  disabled={!isInstalled(tool)}
                   onClick={() => planRun.onStart(tool)}
                 />
               ))}
@@ -274,8 +284,14 @@ function Toolbar({
             type="button"
             className="fp-split-main !px-2.5"
             aria-pressed={!!terminalOpen}
-            onClick={() => (terminalOpen || !planRun ? onToggleTerminal() : planRun.onOpenChat(defaultAgent))}
-            title={terminalOpen ? "Hide the agent panel (⌘J)" : `Chat with ${AGENT_LABEL[defaultAgent]} about this plan (⌘J)`}
+            onClick={() => (terminalOpen || !planRun || !availableAgent ? onToggleTerminal() : planRun.onOpenChat(availableAgent))}
+            title={
+              terminalOpen
+                ? "Hide the agent panel (⌘J)"
+                : availableAgent
+                  ? `Chat with ${AGENT_LABEL[availableAgent]} about this plan (⌘J)`
+                  : "Show the agent panel (⌘J)"
+            }
             aria-label="Agent chat"
           >
             <TerminalWindow size={16} />
@@ -295,7 +311,8 @@ function Toolbar({
                   key={tool}
                   icon={toolIcon(tool, 14)}
                   label={AGENT_LABEL[tool]}
-                  description={tool === defaultAgent ? "Default" : undefined}
+                  description={!isInstalled(tool) ? "Not installed" : tool === defaultAgent ? "Default" : undefined}
+                  disabled={!isInstalled(tool)}
                   onClick={() => planRun.onOpenChat(tool)}
                 />
               ))}

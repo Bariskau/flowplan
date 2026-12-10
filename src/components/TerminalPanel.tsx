@@ -43,6 +43,79 @@ function useTerminals() {
   return { list: terminals.list(), activeId: terminals.active };
 }
 
+/**
+ * Over a session that ended: what happened, and the way back. Starting again
+ * can fail (the agent was uninstalled, the folder moved); the reason shows here.
+ */
+function EndedBar({
+  entry,
+  card,
+  onRestart,
+  onClose,
+  onShowCard,
+}: {
+  entry: TerminalEntry;
+  card?: Card;
+  onRestart: () => Promise<void>;
+  onClose: () => void;
+  onShowCard?: () => void;
+}) {
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const code = entry.info.exitCode;
+  const clean = code === 0;
+  const label = TOOL_LABEL[entry.info.tool];
+  const title = card
+    ? card.run?.status === "done"
+      ? "This run finished"
+      : "This run ended"
+    : clean
+      ? `${label} ended`
+      : `${label} stopped (exit code ${code})`;
+  const detail = error
+    ? error
+    : card
+      ? "The card keeps its status and summary. Open the card to review it or run it again."
+      : "The conversation above stays readable until you close this tab.";
+
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-3">
+      <div className="fp-ended pointer-events-auto flex w-full max-w-[460px] items-start gap-3 p-3">
+        <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${error || !clean ? "bg-fp-danger" : "bg-white/35"}`} />
+        <div className="min-w-0 flex-1">
+          <div className="text-[13px] font-semibold text-white/90">{error ? `Could not start ${label}` : title}</div>
+          <div className="mt-0.5 text-[12px] leading-snug text-white/50">{detail}</div>
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            {card && onShowCard ? (
+              <button type="button" onClick={onShowCard} className="fp-ended-primary">
+                Open card
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={starting}
+                onClick={() => {
+                  setStarting(true);
+                  setError(null);
+                  onRestart()
+                    .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)))
+                    .finally(() => setStarting(false));
+                }}
+                className="fp-ended-primary"
+              >
+                {starting ? "Starting…" : error ? "Try again" : entry.info.tool === "shell" ? "New shell" : "Start a new chat"}
+              </button>
+            )}
+            <button type="button" onClick={onClose} className="fp-ended-secondary">
+              Close tab
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function StatusDot({ entry }: { entry: TerminalEntry }) {
   if (entry.info.exitCode == null) {
     return <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#5ee38f] shadow-[0_0_8px_rgba(94,227,143,0.7)]" title="Running" />;
@@ -156,6 +229,15 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
     } catch (error) {
       onError(`Could not start ${TOOL_LABEL[tool]}`, error instanceof Error ? error.message : String(error));
     }
+  };
+
+  /** A new session in place of one that ended: the same chat, project or shell. */
+  const restart = async (entry: TerminalEntry) => {
+    const { tool, planId: entryPlan, projectId, id } = entry.info;
+    if (tool !== "shell" && entryPlan) await terminals.openChat(entryPlan, tool);
+    else if (tool !== "shell" && projectId) await terminals.openProjectChat(projectId, tool);
+    else await terminals.spawn({ tool, projectId: projectId ?? project?.id ?? null, planId: null });
+    await terminals.close(id).catch(() => {});
   };
 
   const closeTab = async (entry: TerminalEntry) => {
@@ -290,8 +372,28 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
         {iconBtn("Hide (⌘J) — sessions keep running", <X size={15} />, onClose)}
       </div>
 
-      {/* Run: what this session is doing, and Stop */}
-      {active && (
+      {/* A chat: one quiet line. Closing its tab ends it, so it needs no Stop. */}
+      {active && !active.info.cardId && (
+        <div className="mx-3 mb-1.5 flex h-8 shrink-0 items-center gap-2 rounded-[10px] px-1.5 text-[11.5px] text-white/50">
+          <span className={`h-[7px] w-[7px] shrink-0 rounded-full ${processRunning ? "bg-[#5ee38f]" : active.info.exitCode === 0 ? "bg-white/30" : "bg-fp-danger"}`} />
+          <span className="shrink-0 font-medium text-white/75">{processRunning ? "Live" : "Ended"}</span>
+          <span className="shrink-0">· {TOOL_LABEL[active.info.tool]}</span>
+          <button
+            type="button"
+            onClick={() => api.revealPath(active.info.cwd).catch((error) => onError("Could not open folder", String(error)))}
+            className="ml-1 inline-flex min-w-0 flex-1 items-center gap-1.5 border-none bg-transparent p-0 text-left font-mono text-[11px] text-white/35 transition-colors hover:text-white/75"
+            title={`Reveal ${active.info.cwd} in Finder`}
+          >
+            <FolderOpen size={12} className="shrink-0" />
+            <span className="truncate [direction:rtl]">{active.info.cwd}</span>
+          </button>
+          {iconBtn(copied ? "Copied" : "Copy conversation", copied ? <Check size={14} className="text-fp-accent" /> : <Copy size={14} />, () => void copyOutput())}
+          {iconBtn("Clear screen", <Broom size={14} />, () => active.term.clear())}
+        </div>
+      )}
+
+      {/* Run: what this card's session is doing, and Stop */}
+      {active && active.info.cardId && (
         <div className="mx-3 mb-2 shrink-0 rounded-[18px] bg-white/[0.06] p-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]">
           <div className="flex items-center gap-3">
             <div
@@ -350,6 +452,16 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
       {/* Chat: the agent's own session */}
       <div className="relative min-h-0 flex-1 overflow-hidden">
         <div ref={hostRef} className="absolute inset-0 py-2 pl-3 pr-1" />
+        {active && !processRunning && (
+          <EndedBar
+            key={active.info.id}
+            entry={active}
+            card={card}
+            onRestart={() => restart(active)}
+            onClose={() => void terminals.close(active.info.id).catch(() => {})}
+            onShowCard={card ? () => onShowCard(active.info.planId!, active.info.cardId!) : undefined}
+          />
+        )}
         {!active && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
             <div className="grid h-11 w-11 place-items-center rounded-[14px] bg-white/[0.07]">
