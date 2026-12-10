@@ -1049,99 +1049,109 @@ fn collect_changed_fields(before: &Card, after: &Card) -> Vec<String> {
     fields
 }
 
-pub fn build_history_changes(before_plan: Option<&Plan>, after_plan: &Plan) -> Vec<HistoryChange> {
-    let Some(before_plan) = before_plan else {
-        return after_plan
-            .steps
-            .iter()
-            .map(|card| HistoryChange {
-                kind: HistoryChangeKind::CardAdded,
-                card_id: Some(card.id.clone()),
-                title: Some(card.title.clone()),
-                changed_fields: Vec::new(),
-                dependencies_added: Vec::new(),
-                dependencies_removed: Vec::new(),
-                files_added: Vec::new(),
-                files_removed: Vec::new(),
-                file_changes_updated: Vec::new(),
-                before: None,
-                after: Some(card.clone()),
-            })
-            .collect();
+/// The change that turns `before` into `after` for one card, or `None` when
+/// nothing a history entry shows changed.
+fn card_change(before: Option<&Card>, after: Option<&Card>) -> Option<HistoryChange> {
+    let empty = |kind, card: &Card| HistoryChange {
+        kind,
+        card_id: Some(card.id.clone()),
+        title: Some(card.title.clone()),
+        changed_fields: Vec::new(),
+        dependencies_added: Vec::new(),
+        dependencies_removed: Vec::new(),
+        files_added: Vec::new(),
+        files_removed: Vec::new(),
+        file_changes_updated: Vec::new(),
+        before: None,
+        after: None,
     };
+    match (before, after) {
+        (None, None) => None,
+        (None, Some(card)) => Some(HistoryChange {
+            after: Some(card.clone()),
+            ..empty(HistoryChangeKind::CardAdded, card)
+        }),
+        (Some(card), None) => Some(HistoryChange {
+            before: Some(card.clone()),
+            ..empty(HistoryChangeKind::CardRemoved, card)
+        }),
+        (Some(before_card), Some(card)) => {
+            if are_cards_equal(before_card, card) {
+                return None;
+            }
+            let (dependencies_added, dependencies_removed) =
+                diff_strings(&before_card.dependencies, &card.dependencies);
+            let (files_added, files_removed) = diff_strings(&before_card.files, &card.files);
+            Some(HistoryChange {
+                changed_fields: collect_changed_fields(before_card, card),
+                dependencies_added,
+                dependencies_removed,
+                files_added,
+                files_removed,
+                file_changes_updated: diff_file_change_paths(
+                    &before_card.file_changes,
+                    &card.file_changes,
+                ),
+                before: Some(before_card.clone()),
+                after: Some(card.clone()),
+                ..empty(HistoryChangeKind::CardUpdated, card)
+            })
+        }
+    }
+}
 
+/// Folds the changes of a later write into those of an earlier one in the same
+/// transaction: per card, from its state before the first to its state after
+/// the last. A card added and then removed again leaves no change.
+fn merge_history_changes(
+    earlier: Vec<HistoryChange>,
+    later: Vec<HistoryChange>,
+) -> Vec<HistoryChange> {
+    let mut order: Vec<String> = Vec::new();
+    let mut spans: HashMap<String, (Option<Card>, Option<Card>)> = HashMap::new();
+    let mut other = Vec::new();
+    for (index, change) in earlier.into_iter().chain(later).enumerate() {
+        let Some(card_id) = change.card_id.clone().filter(|_| change.kind != HistoryChangeKind::PlanCreated) else {
+            other.push((index, change));
+            continue;
+        };
+        match spans.get_mut(&card_id) {
+            Some(span) => span.1 = change.after,
+            None => {
+                order.push(card_id.clone());
+                spans.insert(card_id, (change.before, change.after));
+            }
+        }
+    }
+    let mut merged: Vec<HistoryChange> = other.into_iter().map(|(_, change)| change).collect();
+    for card_id in order {
+        if let Some((before, after)) = spans.remove(&card_id) {
+            merged.extend(card_change(before.as_ref(), after.as_ref()));
+        }
+    }
+    merged
+}
+
+pub fn build_history_changes(before_plan: Option<&Plan>, after_plan: &Plan) -> Vec<HistoryChange> {
     let before_map = before_plan
-        .steps
-        .iter()
-        .map(|card| (card.id.as_str(), card))
-        .collect::<HashMap<_, _>>();
+        .map(|plan| plan.steps.iter().map(|card| (card.id.as_str(), card)).collect())
+        .unwrap_or_else(HashMap::new);
     let after_map = after_plan
         .steps
         .iter()
         .map(|card| (card.id.as_str(), card))
         .collect::<HashMap<_, _>>();
 
-    let mut changes = Vec::new();
-
-    for card in &after_plan.steps {
-        match before_map.get(card.id.as_str()) {
-            None => changes.push(HistoryChange {
-                kind: HistoryChangeKind::CardAdded,
-                card_id: Some(card.id.clone()),
-                title: Some(card.title.clone()),
-                changed_fields: Vec::new(),
-                dependencies_added: Vec::new(),
-                dependencies_removed: Vec::new(),
-                files_added: Vec::new(),
-                files_removed: Vec::new(),
-                file_changes_updated: Vec::new(),
-                before: None,
-                after: Some(card.clone()),
-            }),
-            Some(before_card) if !are_cards_equal(before_card, card) => {
-                let (dependencies_added, dependencies_removed) =
-                    diff_strings(&before_card.dependencies, &card.dependencies);
-                let (files_added, files_removed) = diff_strings(&before_card.files, &card.files);
-                let file_changes_updated =
-                    diff_file_change_paths(&before_card.file_changes, &card.file_changes);
-
-                changes.push(HistoryChange {
-                    kind: HistoryChangeKind::CardUpdated,
-                    card_id: Some(card.id.clone()),
-                    title: Some(card.title.clone()),
-                    changed_fields: collect_changed_fields(before_card, card),
-                    dependencies_added,
-                    dependencies_removed,
-                    files_added,
-                    files_removed,
-                    file_changes_updated,
-                    before: Some((*before_card).clone()),
-                    after: Some(card.clone()),
-                });
-            }
-            _ => {}
-        }
-    }
-
-    for card in &before_plan.steps {
-        if !after_map.contains_key(card.id.as_str()) {
-            changes.push(HistoryChange {
-                kind: HistoryChangeKind::CardRemoved,
-                card_id: Some(card.id.clone()),
-                title: Some(card.title.clone()),
-                changed_fields: Vec::new(),
-                dependencies_added: Vec::new(),
-                dependencies_removed: Vec::new(),
-                files_added: Vec::new(),
-                files_removed: Vec::new(),
-                file_changes_updated: Vec::new(),
-                before: Some(card.clone()),
-                after: None,
-            });
-        }
-    }
-
-    changes
+    let added_or_updated = after_plan
+        .steps
+        .iter()
+        .filter_map(|card| card_change(before_map.get(card.id.as_str()).copied(), Some(card)));
+    let removed = before_plan
+        .into_iter()
+        .flat_map(|plan| plan.steps.iter())
+        .filter(|card| !after_map.contains_key(card.id.as_str()))
+        .filter_map(|card| card_change(Some(card), None));
+    added_or_updated.chain(removed).collect()
 }
 
 fn build_history_summary(changes: &[HistoryChange]) -> String {
@@ -1256,21 +1266,12 @@ pub fn append_history_entry(
         return;
     }
 
-    if matches!(source, HistorySource::Undo | HistorySource::Redo) {
-        return;
-    }
-
     let mut history = load_history(&plan.id);
-    let last_revision = history
-        .entries
-        .last()
-        .map(|entry| entry.revision.max(history.entries.len() as u64))
-        .unwrap_or(0);
     let summary = summary.unwrap_or_else(|| build_history_summary(&changes));
     let action = build_action_label(&changes);
     let entry = HistoryEntry {
         id: gen_id("hist"),
-        revision: last_revision + 1,
+        revision: 0,
         timestamp: now_millis(),
         actor,
         actor_id,
@@ -1287,12 +1288,43 @@ pub fn append_history_entry(
         previous_full_cards: Vec::new(),
         full_cards: plan.steps.clone(),
     };
+    record_history_entry(&mut history, entry);
+    save_history(&history);
+}
+
+/// Adds `entry` to the history. One user step (an undo, say) can take several
+/// writes: an entry that shares its transaction id, source and actor with the
+/// newest one joins it instead, so the step stays one row.
+fn record_history_entry(history: &mut PlanHistory, mut entry: HistoryEntry) {
+    if let Some(last) = history.entries.last_mut().filter(|last| {
+        last.tx_id == entry.tx_id && last.source == entry.source && last.actor == entry.actor
+    }) {
+        let earlier = std::mem::take(&mut last.changes);
+        last.changes = merge_history_changes(earlier, entry.changes);
+        last.summary = build_history_summary(&last.changes);
+        last.description = last.summary.clone();
+        last.action = build_action_label(&last.changes);
+        last.timestamp = entry.timestamp;
+        last.snapshot = entry.snapshot;
+        last.cards = entry.cards;
+        last.full_cards = entry.full_cards;
+        if last.changes.is_empty() {
+            history.entries.pop();
+        }
+        return;
+    }
+
+    entry.revision = history
+        .entries
+        .last()
+        .map(|last| last.revision.max(history.entries.len() as u64))
+        .unwrap_or(0)
+        + 1;
     history.entries.push(entry);
     if history.entries.len() > MAX_HISTORY_ENTRIES {
         let excess = history.entries.len() - MAX_HISTORY_ENTRIES;
         history.entries.drain(..excess);
     }
-    save_history(&history);
 }
 
 pub fn gen_id(prefix: &str) -> String {
@@ -1345,6 +1377,78 @@ mod tests {
         ] {
             assert!(!valid_id(bad), "{bad:?} should be rejected");
         }
+    }
+
+    fn plan_with(cards: Vec<Card>) -> Plan {
+        Plan {
+            id: "plan-1".into(),
+            title: "P".into(),
+            icon: String::new(),
+            description: String::new(),
+            steps: cards,
+            created_at: 0,
+            pinned: false,
+            project_id: None,
+            created_by: None,
+        }
+    }
+
+    fn entry_for(before: &Plan, after: &Plan, source: HistorySource, tx: &str) -> HistoryEntry {
+        let changes = build_history_changes(Some(before), after);
+        HistoryEntry {
+            id: gen_id("hist"),
+            actor: HistoryActor::Ui,
+            source,
+            tx_id: tx.into(),
+            summary: build_history_summary(&changes),
+            changes,
+            snapshot: HistoryPlanSnapshot::from_parts(after, None),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn one_undo_step_is_one_history_entry() {
+        // Undoing the delete of `b`, which `c` depended on: re-add b, then
+        // restore c's dependency. Two writes, one transaction.
+        let without_b = plan_with(vec![card("a", &[]), card("c", &[])]);
+        let with_b = plan_with(vec![card("a", &[]), card("c", &[]), card("b", &[])]);
+        let restored = plan_with(vec![card("a", &[]), card("c", &["b"]), card("b", &[])]);
+        let mut history = PlanHistory { plan_id: "plan-1".into(), entries: Vec::new() };
+
+        record_history_entry(&mut history, entry_for(&with_b, &without_b, HistorySource::Rest, "tx-del"));
+        record_history_entry(&mut history, entry_for(&without_b, &with_b, HistorySource::Undo, "tx-undo"));
+        record_history_entry(&mut history, entry_for(&with_b, &restored, HistorySource::Undo, "tx-undo"));
+
+        assert_eq!(history.entries.len(), 2);
+        let undo = &history.entries[1];
+        assert_eq!(undo.source, HistorySource::Undo);
+        assert_eq!(undo.revision, 2);
+        assert_eq!(undo.snapshot.cards.len(), 3);
+        let kinds: Vec<_> = undo.changes.iter().map(|c| (c.card_id.clone().unwrap(), c.kind.clone())).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ("b".to_string(), HistoryChangeKind::CardAdded),
+                ("c".to_string(), HistoryChangeKind::CardUpdated),
+            ]
+        );
+        assert_eq!(undo.changes[1].dependencies_added, vec!["b".to_string()]);
+    }
+
+    #[test]
+    fn different_transactions_stay_separate_and_noop_steps_vanish() {
+        let empty = plan_with(vec![]);
+        let one = plan_with(vec![card("a", &[])]);
+        let mut history = PlanHistory { plan_id: "plan-1".into(), entries: Vec::new() };
+
+        record_history_entry(&mut history, entry_for(&empty, &one, HistorySource::Redo, "tx-1"));
+        record_history_entry(&mut history, entry_for(&empty, &one, HistorySource::Redo, "tx-2"));
+        assert_eq!(history.entries.len(), 2);
+
+        // Added and removed again in one transaction: nothing left to show.
+        record_history_entry(&mut history, entry_for(&one, &empty, HistorySource::Redo, "tx-2"));
+        assert_eq!(history.entries.len(), 1);
     }
 
     #[test]

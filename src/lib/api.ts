@@ -35,10 +35,12 @@ function mutationHeaders(
   sessionId?: string | null,
   actorId?: string,
   actorAvatarSeed?: string,
+  txId?: string,
 ) {
   return {
     "Content-Type": "application/json",
     "X-Flowplan-Source": source,
+    ...(txId ? { "X-Flowplan-Tx": txId } : {}),
     ...(actorId ? { "X-Flowplan-Actor": actorId } : {}),
     ...(actorAvatarSeed ? { "X-Flowplan-Avatar": actorAvatarSeed } : {}),
     ...(sessionId ? { "X-Flowplan-Session": sessionId } : {}),
@@ -257,13 +259,15 @@ export async function addCard(
   sessionId?: string | null,
   actorId?: string,
   actorAvatarSeed?: string,
+  /** Groups the writes of one step (an undo) into one history entry. */
+  txId?: string,
 ): Promise<{ id: string }> {
   if (shouldInvokeLocally(base)) {
-    return invoke<{ id: string }>("add_card", { planId, card, source, actorId, actorAvatarSeed });
+    return invoke<{ id: string }>("add_card", { planId, card, source, actorId, actorAvatarSeed, txId });
   }
   const r = await fetch(`${base}/plans/${planId}/cards`, {
     method: "POST",
-    headers: mutationHeaders(source, sessionId, actorId, actorAvatarSeed),
+    headers: mutationHeaders(source, sessionId, actorId, actorAvatarSeed, txId),
     body: JSON.stringify(card),
   });
   if (!r.ok) throw new Error("add card failed");
@@ -279,14 +283,16 @@ export async function updateCard(
   sessionId?: string | null,
   actorId?: string,
   actorAvatarSeed?: string,
+  /** Groups the writes of one step (an undo) into one history entry. */
+  txId?: string,
 ): Promise<void> {
   if (shouldInvokeLocally(base)) {
-    await invoke("update_card", { planId, cardId, updates, source, actorId, actorAvatarSeed });
+    await invoke("update_card", { planId, cardId, updates, source, actorId, actorAvatarSeed, txId });
     return;
   }
   const r = await fetch(`${base}/plans/${planId}/cards/${cardId}`, {
     method: "POST",
-    headers: mutationHeaders(source, sessionId, actorId, actorAvatarSeed),
+    headers: mutationHeaders(source, sessionId, actorId, actorAvatarSeed, txId),
     body: JSON.stringify(updates),
   });
   if (!r.ok) throw new Error("update card failed");
@@ -300,14 +306,16 @@ export async function deleteCard(
   sessionId?: string | null,
   actorId?: string,
   actorAvatarSeed?: string,
+  /** Groups the writes of one step (an undo) into one history entry. */
+  txId?: string,
 ): Promise<void> {
   if (shouldInvokeLocally(base)) {
-    await invoke("delete_card", { planId, cardId, source, actorId, actorAvatarSeed });
+    await invoke("delete_card", { planId, cardId, source, actorId, actorAvatarSeed, txId });
     return;
   }
   const r = await fetch(`${base}/plans/${planId}/cards/${cardId}`, {
     method: "DELETE",
-    headers: mutationHeaders(source, sessionId, actorId, actorAvatarSeed),
+    headers: mutationHeaders(source, sessionId, actorId, actorAvatarSeed, txId),
   });
   if (!r.ok) throw new Error("delete card failed");
 }

@@ -2209,22 +2209,29 @@ export default function App() {
     const sessionId = sessionIdForPlan(action.planId);
     const currentPositions = cloneValue(positionsRef.current[action.planId] ?? EMPTY_PLAN_POSITIONS);
     const mergedPositions = mergeUndoPositions(action, direction, currentPositions);
+    // Every write of this step shares one transaction: the history shows one row.
+    const txId = `tx-${direction}-${crypto.randomUUID()}`;
+    // Positions go first so the history snapshot of a restored card has its place.
+    const savePositionsIfMoved = async () => {
+      if (!arePositionsEqual(currentPositions, mergedPositions)) {
+        await api.savePositions(action.planId, mergedPositions, base, sessionId);
+      }
+    };
 
     switch (action.kind) {
       case "card_add":
         if (direction === "undo") {
-          await api.deleteCard(action.planId, action.card.id, source, base, sessionId, currentActorId, currentActorAvatarSeed);
+          await api.deleteCard(action.planId, action.card.id, source, base, sessionId, currentActorId, currentActorAvatarSeed, txId);
         } else {
-          await api.addCard(action.planId, cardToAddPayload(action.card), source, base, sessionId, currentActorId, currentActorAvatarSeed);
-          if (!arePositionsEqual(currentPositions, mergedPositions)) {
-            await api.savePositions(action.planId, mergedPositions, base, sessionId);
-          }
+          await savePositionsIfMoved();
+          await api.addCard(action.planId, cardToAddPayload(action.card), source, base, sessionId, currentActorId, currentActorAvatarSeed, txId);
         }
         return;
 
       case "card_delete":
         if (direction === "undo") {
-          await api.addCard(action.planId, cardToAddPayload(action.card), source, base, sessionId, currentActorId, currentActorAvatarSeed);
+          await savePositionsIfMoved();
+          await api.addCard(action.planId, cardToAddPayload(action.card), source, base, sessionId, currentActorId, currentActorAvatarSeed, txId);
           for (const dependencyRestore of action.restoredDependencies) {
             await api.updateCard(
               action.planId,
@@ -2235,13 +2242,11 @@ export default function App() {
               sessionId,
               currentActorId,
               currentActorAvatarSeed,
+              txId,
             );
           }
-          if (!arePositionsEqual(currentPositions, mergedPositions)) {
-            await api.savePositions(action.planId, mergedPositions, base, sessionId);
-          }
         } else {
-          await api.deleteCard(action.planId, action.card.id, source, base, sessionId, currentActorId, currentActorAvatarSeed);
+          await api.deleteCard(action.planId, action.card.id, source, base, sessionId, currentActorId, currentActorAvatarSeed, txId);
         }
         return;
 
@@ -2258,6 +2263,7 @@ export default function App() {
           sessionId,
           currentActorId,
           currentActorAvatarSeed,
+          txId,
         );
         return;
     }

@@ -81,6 +81,13 @@ fn history_source_from_headers(headers: &HeaderMap) -> HistorySource {
     }
 }
 
+/// Groups the writes of one step (an undo, say) into one history entry.
+fn history_tx_id_from_headers(headers: &HeaderMap) -> Option<String> {
+    header_str(headers, "X-Flowplan-Tx")
+        .filter(|value| state::valid_id(value))
+        .map(str::to_string)
+}
+
 fn history_actor_id_from_headers(headers: &HeaderMap) -> Option<String> {
     header_str(headers, "X-Flowplan-Actor")
         .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -444,7 +451,7 @@ async fn add_card_rest(
         history_actor_id_from_headers(&headers),
         history_actor_avatar_seed_from_headers(&headers),
         history_source_from_headers(&headers),
-        None,
+        history_tx_id_from_headers(&headers),
         changes,
         None,
     );
@@ -501,7 +508,7 @@ async fn update_card_rest(
         history_actor_id_from_headers(&headers),
         history_actor_avatar_seed_from_headers(&headers),
         history_source_from_headers(&headers),
-        None,
+        history_tx_id_from_headers(&headers),
         changes,
         None,
     );
@@ -561,7 +568,7 @@ async fn delete_card_rest(
         history_actor_id_from_headers(&headers),
         history_actor_avatar_seed_from_headers(&headers),
         history_source_from_headers(&headers),
-        None,
+        history_tx_id_from_headers(&headers),
         changes,
         Some(format!("Removed card: {removed_title}")),
     );

@@ -18,6 +18,12 @@ fn history_source_from_value(source: Option<String>) -> HistorySource {
     }
 }
 
+/// A client-made transaction id groups the writes of one step into one history
+/// entry. Only short, plain ids are kept.
+fn history_tx_id(tx_id: Option<String>) -> Option<String> {
+    tx_id.filter(|value| state::valid_id(value))
+}
+
 fn history_actor_id(actor_id: Option<String>) -> Option<String> {
     actor_id
         .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -448,6 +454,7 @@ pub async fn add_card(
     source: Option<String>,
     actor_id: Option<String>,
     actor_avatar_seed: Option<String>,
+    tx_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
     let projects = s.projects.clone();
@@ -494,7 +501,7 @@ pub async fn add_card(
         history_actor_id(actor_id),
         history_actor_avatar_seed(actor_avatar_seed),
         history_source_from_value(source),
-        None,
+        history_tx_id(tx_id),
         changes,
         None,
     );
@@ -510,6 +517,7 @@ pub async fn update_card(
     source: Option<String>,
     actor_id: Option<String>,
     actor_avatar_seed: Option<String>,
+    tx_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
     let projects = s.projects.clone();
@@ -561,7 +569,7 @@ pub async fn update_card(
         history_actor_id(actor_id),
         history_actor_avatar_seed(actor_avatar_seed),
         history_source_from_value(source),
-        None,
+        history_tx_id(tx_id),
         changes,
         None,
     );
@@ -576,6 +584,7 @@ pub async fn delete_card(
     source: Option<String>,
     actor_id: Option<String>,
     actor_avatar_seed: Option<String>,
+    tx_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
     let Some(plan_index) = s.plans.iter().position(|plan| plan.id == plan_id) else {
@@ -622,7 +631,7 @@ pub async fn delete_card(
         history_actor_id(actor_id),
         history_actor_avatar_seed(actor_avatar_seed),
         history_source_from_value(source),
-        None,
+        history_tx_id(tx_id),
         changes,
         Some(format!("Removed card: {removed_title}")),
     );
