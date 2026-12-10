@@ -34,7 +34,19 @@ Keep it under about 120 words. It is a handoff note, not a log.
 
 Do what this card describes and what is needed to make it work, nothing more. If you notice something else worth doing, mention it in the summary instead of doing it; another card may already cover it, and unplanned edits make the other cards' plans wrong.
 
-If the card is ambiguous, or doing it as written would clearly be a mistake (it conflicts with the code, a dependency's summary, or an open directive), ask the person in this terminal before you change code. A short question costs less than a wrong change. If they do not answer and you cannot proceed safely, complete the card as `failed` and explain the question.
+# Deciding, not asking
+
+The questions were asked when the plan was made. The person settled them then, and the card, the plan's description (its brief) and the summaries of the cards before this one carry those answers. Running a card is doing, not interviewing: no rounds of questions, no `❓ Q1` lists, and do not reopen a decision the plan already made.
+
+When a detail is open, settle it yourself, in this order: the card and its feedback, the plan's brief, the dependency summaries, the code and its conventions. If none of them decides it, take the conventional choice, do it, and name the choice in your summary so the person can see it and change it later. That covers most of what feels like a question: a name, a file location, an error message, a default value, which of two equivalent approaches.
+
+Stop and ask in this terminal only when you are blocked on a decision that is genuinely the person's:
+
+- doing the card as written would clearly be a mistake: it conflicts with the code, a dependency's summary, or an open directive, and the right fix changes what the card delivers;
+- the step is destructive, hard to undo or outward-facing (see "When something goes wrong");
+- it needs something only the person has: a credential, an account, access, a file that is not in the project.
+
+Then ask one short, direct question with your recommendation, and wait. If they do not answer and you cannot go on safely, complete the card as `failed` and put the question in the summary. A "Prototype: …" card is the one planned exception: its point is the person's pick.
 
 # Feedback from the person
 

@@ -26,6 +26,8 @@ When the user asks you to run or implement a card:
 3. Verify it. Run the tests or the build the card names, or the closest ones the project has. A card is not done because the code looks right.
 4. Call `complete_card` with the plan_id, the card_id, a status and a short summary: `done` when the goal is met and verified, `failed` when you could not finish (say what blocked you), `skipped` when the card turned out to be unnecessary (say why). Later cards and the user read this summary without seeing this conversation, so name what changed and how you checked it.
 
+While running a card, decide rather than ask: the questions were settled when the plan was made, and the card, the plan's brief and the earlier cards' summaries carry the answers. Settle an open detail from them and the code, or take the conventional choice and name it in the summary. Ask only when you are blocked on a decision that is genuinely the user's (the card as written would be a mistake, the step is destructive or hard to undo, or it needs something only they have): one short question with your recommendation, not a round.
+
 Run one card at a time, and only the cards the user asked for. If a card depends on cards that are not done, say so and ask before you start: its brief assumes their work exists.
 
 # Changing the plan
