@@ -19,6 +19,7 @@ import type { Card, Feedback, FileChange, Project } from "../types";
 import Button from "./ui/Button";
 import IconButton from "./ui/IconButton";
 import Chip, { type ChipVariant } from "./ui/Chip";
+import TypePicker from "./ui/TypePicker";
 import SegmentedControl from "./ui/SegmentedControl";
 import { TYPE_CHIP, TYPE_GRADIENT } from "../lib/cardTypes";
 import Avatar from "./ui/Avatar";
@@ -439,20 +440,7 @@ function DetailDrawer({
             {/* Type — Chip selector */}
             <div>
               <label className="fp-label">Type</label>
-              <div className="flex flex-wrap gap-1.5">
-                {Object.entries(TC).map(([k, v]) => (
-                  <Chip
-                    key={k}
-                    variant={TYPE_CHIP[k] || "default"}
-                    size="sm"
-                    icon={typeIcon(k)}
-                    onClick={() => setEditType(k as Card["type"])}
-                    className={`!normal-case ${editType !== k ? "opacity-40" : ""}`}
-                  >
-                    {v.l}
-                  </Chip>
-                ))}
-              </div>
+              <TypePicker value={editType} onChange={(type) => setEditType(type as Card["type"])} />
             </div>
 
             {/* Description */}

@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import Modal, { Field } from "./ui/Modal";
-import { Plus, ChatCircleDots, Folders, Lightning, PencilSimple, CheckCircle } from "@phosphor-icons/react";
-import { TC } from "../lib/theme";
+import { Plus } from "@phosphor-icons/react";
 import * as api from "../lib/api";
 import type { Card, Project } from "../types";
 import useEscapeClose from "../hooks/useEscapeClose";
@@ -9,14 +8,8 @@ import Button from "./ui/Button";
 import SegmentedControl from "./ui/SegmentedControl";
 import { Md } from "../lib/markdown";
 import Select from "./ui/Select";
+import TypePicker from "./ui/TypePicker";
 
-const TYPE_ICON: Record<string, React.ReactNode> = {
-  research: <ChatCircleDots size={17} weight="regular" />,
-  planning: <Folders size={17} weight="regular" />,
-  create: <Lightning size={17} weight="regular" />,
-  edit: <PencilSimple size={17} weight="regular" />,
-  test: <CheckCircle size={17} weight="regular" />,
-};
 
 interface NewCardModalProps {
   planId: string;
@@ -122,27 +115,7 @@ export default function NewCardModal({
         </Field>
 
         <Field label="Type">
-          <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label="Card type">
-            {Object.entries(TC).map(([key, type]) => {
-              const selected = cardType === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => setCardType(key)}
-                  className={`flex h-[58px] flex-col items-center justify-center gap-1.5 rounded-[12px] border text-[11.5px] font-medium transition-colors ${
-                    selected ? "text-white" : "border-white/[0.07] bg-white/[0.03] text-white/55 hover:bg-white/[0.06] hover:text-white/85"
-                  }`}
-                  style={selected ? { background: `${type.c}24`, borderColor: `${type.c}80` } : undefined}
-                >
-                  <span style={{ color: type.c }}>{TYPE_ICON[key]}</span>
-                  {type.l}
-                </button>
-              );
-            })}
-          </div>
+          <TypePicker value={cardType} onChange={setCardType} />
         </Field>
 
         <Field
