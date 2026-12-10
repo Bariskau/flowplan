@@ -194,7 +194,7 @@ export default function EmptyStart({
               <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[#5ee38f] shadow-[0_0_0_2px_#26272d,0_0_8px_rgba(94,227,143,0.7)]" />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13.5px] font-semibold text-white/90">
+              <span className="line-clamp-2 block text-[13.5px] font-semibold leading-snug text-white/90">
                 {plan ? `${workingLabel} is working on this plan` : `${workingLabel} is planning in ${projectLabel}`}
               </span>
               <span className="block text-[12px] leading-snug text-white/45">

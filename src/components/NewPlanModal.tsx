@@ -116,7 +116,7 @@ export default function NewPlanModal({
                 ]}
               />
             </div>
-            <Button variant="secondary" size="lg" icon={<FolderOpen size={14} />} onClick={chooseFolder} loading={choosing}>
+            <Button type="button" variant="secondary" size="lg" icon={<FolderOpen size={14} />} onClick={chooseFolder} loading={choosing}>
               Choose…
             </Button>
           </div>

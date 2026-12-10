@@ -469,7 +469,7 @@ function Sidebar({
           }
         >
           {onPlanWithAgent && (
-            <DropdownItem onClick={onPlanWithAgent} icon={<ChatCircleText size={14} />} label="Plan with an agent" description="Describe the work; the agent lays out the cards" />
+            <DropdownItem onClick={onPlanWithAgent} icon={<ChatCircleText size={14} />} label="Plan with an agent" description="An agent writes the cards" />
           )}
           <DropdownItem onClick={() => onNewPlan()} icon={<Plus size={14} />} label="New plan by hand" />
           <DropdownItem onClick={onOpenProject} icon={<FolderOpen size={14} />} label="Open Project…" />

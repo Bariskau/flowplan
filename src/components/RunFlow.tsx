@@ -650,12 +650,15 @@ export function RunSection({
   card,
   planId,
   canRun,
+  planRunning = false,
   onRun,
   onSetStatus,
 }: {
   card: Card;
   planId: string;
   canRun: boolean;
+  /** The whole plan is running: cards start in its order, not by hand. */
+  planRunning?: boolean;
   onRun: () => void;
   onSetStatus: (planId: string, cardId: string, status: "pending" | "done" | "failed" | "skipped") => void;
 }) {
@@ -681,7 +684,12 @@ export function RunSection({
           <ClampedMarkdown text={run.summary} lines={4} fontSize={12.5} />
         </div>
       )}
-      {canRun && (
+      {canRun && planRunning && !running && (
+        <div className="mt-2.5 text-[12px] leading-snug text-white/45">
+          {settled ? "The plan is running." : "The plan is running; this card starts in its turn."} Stop the plan run to run or change it by hand.
+        </div>
+      )}
+      {canRun && (!planRunning || running) && (
         <div className="mt-3 flex flex-wrap gap-1.5">
           <Button
             variant={running ? "secondary" : "accent"}

@@ -2833,6 +2833,7 @@ export default function App() {
                   card={selectedCard}
                   planId={plan.id}
                   canRun={canRunCards && !canvasReadOnly}
+                  planRunning={planRun.state?.planId === plan.id}
                   onRun={() => handleRunCard(selectedCard.id)}
                   onSetStatus={(planId, cardId, status) => void runFlow.setStatus(planId, cardId, status)}
                 />

@@ -28,7 +28,7 @@ Format a round like this:
 → Only on request (a `refresh` command); polling an API is a separate feature.
 ```
 
-Calibrate. A small, precise request ("rename this flag and update its callers") needs no interview: go straight to step 3 and say what you assumed. A vague or large one ("build me a football score app") needs two or three rounds. Stop asking when every branch that changes the plan is settled; do not interview for the sake of it.
+Calibrate the number of rounds, not whether to ask. Any request that adds or changes behaviour gets at least one round, even when it looks small: "add tags to notes" still hides choices about syntax, storage, filtering and old data, and the user should make them, not discover your guesses in the cards. One round is often enough for a feature of that size; a vague or large request ("build me a football score app") needs two or three. Skip the interview only for a mechanical change with nothing to decide (rename a flag and its callers, bump a version), and say so. Stop asking when every branch that changes the plan is settled; do not interview for the sake of it.
 
 ### 3. Confirm the shared understanding
 
@@ -43,7 +43,7 @@ If the user corrects something, fix the brief and confirm again.
 
 ### 4. Build the plan
 
-Only after the user confirms:
+Only after the user confirms the brief. Do not call `create_plan` or `add_cards` before that: a plan on their screen built on unconfirmed guesses is the failure this whole process prevents.
 
 1. Call `create_plan` with the project path, a title that names the outcome, and a description that holds the brief.
 2. Add every card in one `add_cards` call. Each card is one change a reviewer can check in a few minutes. Its description says what to do, why, the decisions that apply to it, and how to verify it; name real files and functions. Give file changes as one-line summaries; code comes later if the user asks for it. Link a dependency only where a card needs another's code, decision or answer, and order cards that touch the same file.

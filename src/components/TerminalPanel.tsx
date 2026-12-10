@@ -260,6 +260,15 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
     setTimeout(() => setCopied(false), 1400);
   };
 
+  // A new or chosen tab past the strip's edge scrolls into view.
+  const activeTabId = active?.info.id;
+  useEffect(() => {
+    if (!open || !activeTabId) return;
+    document
+      .querySelector<HTMLElement>(`[role="tab"][data-session="${CSS.escape(activeTabId)}"]`)
+      ?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+  }, [open, activeTabId]);
+
   if (!open) return null;
 
   const card = active?.info.planId && active.info.cardId ? findCard(active.info.planId, active.info.cardId) : undefined;
@@ -302,6 +311,7 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
               <div
                 key={entry.info.id}
                 role="tab"
+                data-session={entry.info.id}
                 aria-selected={selected}
                 tabIndex={0}
                 onClick={() => terminals.setActive(entry.info.id)}
@@ -413,7 +423,17 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
                 {card?.run?.startedAt && <span className="shrink-0">· {relativeTime(card.run.finishedAt ?? card.run.startedAt)}</span>}
               </div>
             </div>
-            {processRunning ? (
+            {processRunning && card?.run?.status && card.run.status !== "running" ? (
+              // The card is settled; the agent stays open for follow-up questions.
+              <button
+                type="button"
+                onClick={() => void terminals.kill(active.info.id).catch(() => {})}
+                title="End this agent session; the card keeps its result"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border-none bg-white/[0.09] px-3.5 text-[12px] font-medium text-white/80 transition-[background,transform] hover:bg-white/[0.14] active:scale-[0.97]"
+              >
+                End session
+              </button>
+            ) : processRunning ? (
               <button
                 type="button"
                 onClick={() => setConfirmStop(active)}

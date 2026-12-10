@@ -242,7 +242,8 @@ function Toolbar({
             <Stop size={11} weight="fill" className="text-[#ff6b61]" />
           </button>
         ) : (
-          <div className="fp-split" role="group" aria-label="Run plan">
+          // A disabled button shows no tooltip, so the group carries the reason.
+          <div className="fp-split" role="group" aria-label="Run plan" title={runBlocked ?? undefined}>
             <button
               type="button"
               className="fp-split-main"

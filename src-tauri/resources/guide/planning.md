@@ -4,7 +4,7 @@ A FlowPlan plan is read by a person before anything runs, and later run card by 
 
 ## Before you plan
 
-Read the code the request touches; facts are yours to find. If the request leaves open choices that would change the plan (scope, behaviour, data, edge cases, constraints, how done is checked), ask the user before writing cards: rounds of at most five numbered questions, each with a recommended answer worded so "yes" accepts it. Then confirm a short brief (goal, in and out of scope, decisions, done when). Skip the interview for a small, precise request and state your assumptions instead.
+Read the code the request touches; facts are yours to find. If the request leaves open choices that would change the plan (scope, behaviour, data, edge cases, constraints, how done is checked), ask the user before writing cards: rounds of at most five numbered questions, each with a recommended answer worded so "yes" accepts it. Then confirm a short brief (goal, in and out of scope, decisions, done when). Every request that adds or changes behaviour gets at least one round, however small it looks; skip the interview only for a mechanical change with nothing to decide. Create the plan only after the brief is confirmed.
 
 ## Sizing cards
 
