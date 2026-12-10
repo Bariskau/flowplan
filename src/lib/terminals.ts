@@ -63,6 +63,8 @@ class TerminalStore {
   private order: string[] = [];
   private listeners = new Set<Listener>();
   private activeId: string | null = null;
+  /** Plan chats being started, so a second click waits for the first. */
+  private startingChats = new Map<string, Promise<TerminalEntry>>();
   private exitUnlisten: Promise<() => void> | null = null;
   private version = 0;
 
@@ -125,6 +127,64 @@ class TerminalStore {
         (entry) => entry.info.planId === planId && !entry.info.cardId && entry.info.tool !== "shell" && entry.info.exitCode == null,
       ) ?? null
     );
+  }
+
+  /**
+   * Where a card reference or a question about this plan goes: the agent
+   * tab in front when it works on this plan, otherwise the plan's chat.
+   */
+  chatTarget(planId: string | null | undefined): TerminalEntry | null {
+    if (!planId) return null;
+    const active = this.activeId ? this.entries.get(this.activeId) : null;
+    if (active && active.info.planId === planId && active.info.tool !== "shell" && active.info.exitCode == null) return active;
+    return this.chatForPlan(planId);
+  }
+
+  /**
+   * Asks about a plan: into the agent tab in front or the plan's chat, or
+   * as the opening message of a new chat.
+   */
+  async ask(planId: string, tool: SessionTool, text: string): Promise<TerminalEntry> {
+    const target = this.chatTarget(planId);
+    if (target) {
+      this.setActive(target.info.id);
+      this.sendMessage(target.info.id, text);
+      return target;
+    }
+    const starting = this.startingChats.get(planId);
+    if (starting) {
+      const entry = await starting;
+      this.sendMessage(entry.info.id, text);
+      return entry;
+    }
+    const promise = this.spawn({ tool, planId, message: text }).finally(() => this.startingChats.delete(planId));
+    this.startingChats.set(planId, promise);
+    return promise;
+  }
+
+  /** The plan's chat: the open one, the one starting, or a new one. */
+  openChat(planId: string, tool: SessionTool): Promise<TerminalEntry> {
+    const existing = this.chatForPlan(planId);
+    if (existing) {
+      this.setActive(existing.info.id);
+      return Promise.resolve(existing);
+    }
+    const starting = this.startingChats.get(planId);
+    if (starting) return starting;
+    const promise = this.spawn({ tool, planId }).finally(() => this.startingChats.delete(planId));
+    this.startingChats.set(planId, promise);
+    return promise;
+  }
+
+  /** Sends a message into a session as if typed and submitted. */
+  sendMessage(id: string, text: string) {
+    const entry = this.entries.get(id);
+    if (!entry || entry.info.exitCode != null) return false;
+    api.ptyWrite(id, pasteData(entry.term, text)).catch(() => {});
+    // Submit once the paste has landed.
+    setTimeout(() => api.ptyWrite(id, "\r").catch(() => {}), 120);
+    entry.term.focus();
+    return true;
   }
 
   /** Pastes a card reference into a session's input, without sending it. */
@@ -195,6 +255,7 @@ class TerminalStore {
     projectId?: string | null;
     planId?: string | null;
     cardId?: string | null;
+    message?: string | null;
   }): Promise<TerminalEntry> {
     const { term, fit, element } = this.newTerminal();
     const pending: string[] = [];

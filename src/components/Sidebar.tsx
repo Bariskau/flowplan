@@ -453,17 +453,7 @@ function Sidebar({
             <span className="text-[13px] font-semibold tracking-[-0.01em] text-white">FlowPlan</span>
           </div>
         )}
-        <span
-          className="mr-auto inline-flex h-6 items-center gap-1.5 text-[11px] font-medium leading-none text-white/50"
-          title={connected ? "MCP server is running on port 3100" : "MCP server is not reachable"}
-        >
-          <span
-            className={`h-[7px] w-[7px] rounded-full ${
-              connected ? "bg-[#34d399] shadow-[0_0_8px_rgba(52,211,153,0.8)]" : "bg-[#f87171] shadow-[0_0_8px_rgba(248,113,113,0.7)]"
-            }`}
-          />
-          MCP
-        </span>
+        <span className="mr-auto" />
         <DropdownMenu
           align="right"
           trigger={
@@ -476,9 +466,6 @@ function Sidebar({
           <DropdownItem onClick={onOpenProject} icon={<FolderOpen size={14} />} label="Open Project…" />
           <DropdownItem onClick={() => onImport()} icon={<DownloadSimple size={14} />} label="Import JSON" />
         </DropdownMenu>
-        <button type="button" className="fp-icon-btn" onClick={onOpenSettings} aria-label="Settings" title="Settings">
-          <GearSix size={16} />
-        </button>
         {onToggleSidebar && (
           <button type="button" className="fp-icon-btn" onClick={onToggleSidebar} aria-label="Hide sidebar" title="Hide sidebar (⌘B)">
             <SidebarSimple size={17} />
@@ -572,96 +559,65 @@ function Sidebar({
         })}
       </div>
 
-      <div className="shrink-0 border-t border-white/[0.06] px-3 pb-3 pt-3">
-        <div className="rounded-[18px] border border-white/[0.06] bg-white/[0.025] px-3.5 py-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-[11px] uppercase tracking-[0.12em] text-white/26 font-mono">Collaboration</div>
-              <div className="mt-1 text-[13px] font-medium text-white/78">
-                {collabSession ? (collabSession.status === "hosting" ? "Hosting room" : "Connected to room") : "Connect plan"}
-              </div>
-              <div className="mt-1 min-w-0 text-[11px] text-white/34 leading-relaxed">
-                {collabSession
-                  ? collabSessionCount > 1
-                    ? `${collabSession.roomId} · ${collabSessionCount} live sessions`
-                    : collabSession.roomId
-                  : collabSessionCount > 0
-                    ? `${collabSessionCount} live sessions open in this app`
-                    : "Start a host session or join a shared plan room."}
-              </div>
-            </div>
-
-            <div className="shrink-0">
-              <div className="group relative">
-                <div
-                  className={`rounded-full px-2 py-1 text-[10px] font-medium ${
-                    collabSession
-                      ? collabSession.status === "hosting"
-                        ? "bg-fp-accent-dim text-fp-accent"
-                        : "bg-fp-info-dim text-fp-info"
-                      : "bg-white/[0.04] text-white/34"
-                  } cursor-help`}
-                  aria-label={
-                    collabSession && collabTransportState
-                      ? `${signalMeta.label}. ${p2pMeta.label}.`
-                      : collabSession
-                        ? "Collaboration active"
-                        : "No active collaboration session"
-                  }
-                >
-                  {collabSession ? (collabSession.status === "hosting" ? "Host" : "Live") : "Idle"}
-                </div>
-                {collabSession && collabTransportState && (
-                  <div className="pointer-events-none absolute right-0 top-full z-20 mt-2 min-w-[168px] rounded-2xl border border-white/8 bg-[rgba(24,25,28,0.94)] px-2.5 py-2 text-[10px] text-white/72 opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.24)] transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`inline-flex h-5 w-5 items-center justify-center rounded-full border backdrop-blur-[18px] supports-[backdrop-filter]:backdrop-saturate-150 ${signalMeta.className}`}
-                      >
-                        {signalMeta.icon}
-                      </span>
-                      <span className="font-medium text-white/48">Signal</span>
-                      <span className="ml-auto font-medium text-white/82">{signalMeta.label.replace(/^Signal\s+/i, "")}</span>
-                    </div>
-                    <div className="mt-1 flex items-center gap-2">
-                      <span
-                        className={`inline-flex h-5 w-5 items-center justify-center rounded-full border backdrop-blur-[18px] supports-[backdrop-filter]:backdrop-saturate-150 ${p2pMeta.className}`}
-                      >
-                        {p2pMeta.icon}
-                      </span>
-                      <span className="font-medium text-white/48">P2P</span>
-                      <span className="ml-auto font-medium text-white/82">{p2pMeta.label.replace(/^P2P\s+/i, "")}</span>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {collabSession && (
-            <div className="mt-2 flex flex-wrap gap-2">
-              {collabSession.joinSecret && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={copiedInvite ? <Check size={12} weight="bold" /> : <Copy size={12} />}
-                  onClick={copyInvite}
-                  className="text-white/60 hover:text-white"
-                >
-                  {copiedInvite ? "Copied" : "Copy invite"}
-                </Button>
-              )}
-            </div>
-          )}
-
-          <Button
-            variant={collabSession ? "danger" : "secondary"}
-            size="md"
-            icon={collabSession ? <Power size={13} weight="bold" /> : <PlugsConnected size={13} weight="bold" />}
-            onClick={collabSession ? onDisconnectPlan : onConnectPlan}
-            className="w-full mt-2"
+      {/* ---- Footer: collaboration, the MCP server and settings, in one strip ---- */}
+      <div className="shrink-0 border-t border-white/[0.06] px-2.5 pb-2.5 pt-2">
+        {collabSession && (
+          <div
+            className="mb-1.5 flex items-center gap-2 rounded-[10px] bg-white/[0.04] py-1.5 pl-2.5 pr-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]"
+            title={collabTransportState ? `${signalMeta.label} · ${p2pMeta.label}` : undefined}
           >
-            {collabSession ? "Disconnect" : "Connect plan"}
-          </Button>
+            <span className={`h-[7px] w-[7px] shrink-0 rounded-full ${collabSession.status === "hosting" ? "bg-[#ff4d94]" : "bg-[#0a84ff]"}`} />
+            <div className="min-w-0 flex-1 leading-tight">
+              <div className="text-[12px] font-medium text-white/85">
+                {collabSession.status === "hosting" ? "Hosting" : "Joined"}
+                {collabSessionCount > 1 && <span className="font-normal text-white/40"> · {collabSessionCount} rooms</span>}
+              </div>
+              <div className="truncate font-mono text-[10.5px] text-white/38">{collabSession.roomId}</div>
+            </div>
+            {collabSession.joinSecret && (
+              <button type="button" className="fp-icon-btn !h-7 !w-7" onClick={copyInvite} aria-label="Copy invite" title={copiedInvite ? "Copied" : "Copy invite"}>
+                {copiedInvite ? <Check size={14} weight="bold" className="text-[#30d158]" /> : <Copy size={14} />}
+              </button>
+            )}
+            <button
+              type="button"
+              className="fp-icon-btn !h-7 !w-7 hover:!text-[#ff6b61]"
+              onClick={onDisconnectPlan}
+              aria-label="Disconnect"
+              title="Disconnect"
+            >
+              <Power size={14} weight="bold" />
+            </button>
+          </div>
+        )}
+        <div className="flex h-8 items-center gap-1">
+          <span
+            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-[11.5px] font-medium text-white/55"
+            title={connected ? "FlowPlan's MCP server is running on port 3100" : "The MCP server is not reachable"}
+          >
+            <span
+              className={`h-[7px] w-[7px] rounded-full ${
+                connected ? "bg-[#34d399] shadow-[0_0_8px_rgba(52,211,153,0.7)]" : "bg-[#f87171] shadow-[0_0_8px_rgba(248,113,113,0.6)]"
+              }`}
+            />
+            MCP
+            <span className="font-normal text-white/30">{connected ? ":3100" : "offline"}</span>
+          </span>
+          <span className="flex-1" />
+          {!collabSession && (
+            <button
+              type="button"
+              onClick={onConnectPlan}
+              title={collabSessionCount > 0 ? `${collabSessionCount} live sessions open in this app` : "Host this plan or join a shared room"}
+              className="inline-flex h-7 items-center gap-1.5 rounded-full border-none bg-transparent px-2.5 text-[12px] font-medium text-white/60 transition-colors hover:bg-white/[0.07] hover:text-white"
+            >
+              <PlugsConnected size={13} weight="bold" />
+              Connect
+            </button>
+          )}
+          <button type="button" className="fp-icon-btn" onClick={onOpenSettings} aria-label="Settings" title="Settings">
+            <GearSix size={16} />
+          </button>
         </div>
       </div>
     </div>

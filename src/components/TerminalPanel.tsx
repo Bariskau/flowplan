@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import ClampedMarkdown from "./ui/ClampedMarkdown";
 import {
   X,
   Plus,
@@ -148,14 +149,10 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
       onError("No project folder", "Choose the plan's project folder first, from the toolbar.");
       return;
     }
-    // One chat per plan: bring back the one that is open.
-    const existing = tool === "shell" ? null : terminals.chatForPlan(planId);
-    if (existing) {
-      terminals.setActive(existing.info.id);
-      return;
-    }
     try {
-      await terminals.spawn({ tool, projectId: project.id, planId: tool === "shell" ? null : planId ?? null });
+      // One chat per plan: the open one comes back instead of a second.
+      if (tool !== "shell" && planId) await terminals.openChat(planId, tool);
+      else await terminals.spawn({ tool, projectId: project.id, planId: null });
     } catch (error) {
       onError(`Could not start ${TOOL_LABEL[tool]}`, error instanceof Error ? error.message : String(error));
     }
@@ -327,7 +324,11 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
               <span className="shrink-0 rounded-full bg-white/[0.08] px-2.5 py-1 text-[11px] font-medium text-white/55">Finished</span>
             )}
           </div>
-          {card?.run?.summary && <p className="mt-2.5 line-clamp-3 text-[12px] leading-relaxed text-white/65">{card.run.summary}</p>}
+          {card?.run?.summary && (
+            <div className="mt-2.5">
+              <ClampedMarkdown text={card.run.summary} lines={3} fontSize={12} />
+            </div>
+          )}
           <div className="mt-2.5 flex items-center gap-1 border-t border-white/[0.06] pt-2">
             <button
               type="button"

@@ -3,6 +3,7 @@ import { Sheet } from "./ui/Sheet";
 import { X, Copy, Check, FileCode, FloppyDisk, Warning, ChatCircleText, ArrowRight } from "@phosphor-icons/react";
 import type { FileChange, ResolvedChange } from "../types";
 import { highlight } from "../lib/highlight";
+import { CodeLines, DiffView } from "./code/DiffView";
 import * as api from "../lib/api";
 import {
   changeLevel,
@@ -14,6 +15,8 @@ import {
   normalizeChangeType,
   type DiffRow,
 } from "../lib/fileChanges";
+
+const DIFF_MODE_KEY = "flowplan.diffMode";
 import Button from "./ui/Button";
 import IconButton from "./ui/IconButton";
 
@@ -44,62 +47,6 @@ const LEVEL_STYLE: Record<string, string> = {
 
 type Tab = "diff" | "proposed" | "current";
 
-function DiffTable({ rows, language }: { rows: DiffRow[]; language?: string }) {
-  const highlighted = useMemo(
-    () => rows.map((row) => (row.kind === "gap" ? "" : highlight(row.text || " ", language || undefined))),
-    [rows, language],
-  );
-  return (
-    <div className="min-w-full font-mono text-[12.5px] leading-[22px]">
-      {rows.map((row, index) =>
-        row.kind === "gap" ? (
-          <div key={index} className="flex items-center gap-2 border-y border-white/[0.04] bg-white/[0.02] px-3 py-0.5 text-[11px] text-white/30">
-            ⋯ {row.text}
-          </div>
-        ) : (
-          <div
-            key={index}
-            className={`flex ${
-              row.kind === "added" ? "bg-fp-success/[0.09]" : row.kind === "removed" ? "bg-fp-danger/[0.09]" : ""
-            }`}
-          >
-            <span className="w-11 shrink-0 select-none pr-2 text-right text-white/20">{row.oldLine ?? ""}</span>
-            <span className="w-11 shrink-0 select-none pr-2 text-right text-white/20">{row.newLine ?? ""}</span>
-            <span
-              className={`w-5 shrink-0 select-none text-center ${
-                row.kind === "added" ? "text-fp-success" : row.kind === "removed" ? "text-fp-danger" : "text-white/15"
-              }`}
-            >
-              {row.kind === "added" ? "+" : row.kind === "removed" ? "−" : ""}
-            </span>
-            <code
-              className="whitespace-pre-wrap break-words pr-4 text-fp-text"
-              dangerouslySetInnerHTML={{ __html: highlighted[index] }}
-            />
-          </div>
-        ),
-      )}
-    </div>
-  );
-}
-
-function ReadOnlyCode({ text, language }: { text: string; language?: string }) {
-  const html = useMemo(() => highlight(text, language || undefined), [text, language]);
-  const lines = text.split("\n").length;
-  return (
-    <div className="flex font-mono text-[12.5px] leading-[22px]">
-      <div className="w-12 shrink-0 select-none border-r border-white/[0.04] bg-fp-surface py-3 pr-2 text-right text-white/20">
-        {Array.from({ length: lines }, (_, index) => (
-          <div key={index}>{index + 1}</div>
-        ))}
-      </div>
-      <pre className="m-0 flex-1 whitespace-pre-wrap break-words px-4 py-3 text-fp-text">
-        <code dangerouslySetInnerHTML={{ __html: html + "\n" }} />
-      </pre>
-    </div>
-  );
-}
-
 /* ============================================================
    ChangeViewer — a proposed file change at any detail level
    ============================================================ */
@@ -115,6 +62,7 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
   const [loading, setLoading] = useState(!!planId && !!cardId);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const gutterRef = useRef<HTMLDivElement>(null);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const dirty = content !== baseline;
@@ -161,6 +109,11 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
   if (level === "full" && type !== "delete") tabs.push("proposed");
   if (current != null) tabs.push("current");
   const [tab, setTab] = useState<Tab>("diff");
+  const [diffMode, setDiffMode] = useState<"unified" | "split">(() => (localStorage.getItem(DIFF_MODE_KEY) === "split" ? "split" : "unified"));
+  const chooseDiffMode = (mode: "unified" | "split") => {
+    setDiffMode(mode);
+    localStorage.setItem(DIFF_MODE_KEY, mode);
+  };
   const activeTab: Tab | null = tabs.includes(tab) ? tab : tabs[0] ?? null;
 
   const stats = changeStats({ ...change, content }, current);
@@ -286,8 +239,8 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
         )}
 
         {/* ---- Tabs ---- */}
-        {tabs.length > 1 && (
-          <div className="flex shrink-0 gap-1 border-b border-white/[0.05] px-3 py-1.5" role="tablist">
+        {(tabs.length > 1 || activeTab === "diff") && (
+          <div className="flex shrink-0 items-center gap-1 border-b border-white/[0.05] px-3 py-1.5" role="tablist">
             {tabs.map((candidate) => (
               <button
                 key={candidate}
@@ -302,6 +255,24 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
                 {candidate === "diff" ? "Diff" : candidate === "proposed" ? "Proposed file" : "Current file"}
               </button>
             ))}
+            {activeTab === "diff" && (
+              <div className="ml-auto flex rounded-[8px] bg-black/25 p-0.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]" role="radiogroup" aria-label="Diff layout">
+                {(["unified", "split"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={diffMode === mode}
+                    onClick={() => chooseDiffMode(mode)}
+                    className={`h-6 rounded-[6px] border-none px-2.5 text-[11px] font-medium transition-colors ${
+                      diffMode === mode ? "bg-white/[0.12] text-white" : "bg-transparent text-white/45 hover:text-white/80"
+                    }`}
+                  >
+                    {mode === "unified" ? "Unified" : "Split"}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -328,7 +299,7 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
             <div className="h-full overflow-auto py-2">
               {diff ? (
                 diff.length ? (
-                  <DiffTable rows={diff} language={change.language} />
+                  <DiffView rows={diff} language={change.language} mode={diffMode} />
                 ) : (
                   <div className="p-6 text-[12px] text-white/40">No differences from the file on disk.</div>
                 )
@@ -350,7 +321,7 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
                           {hunk.note && <span className="ml-auto truncate text-white/40">{hunk.note}</span>}
                         </div>
                         <div className="py-1">
-                          <DiffTable rows={hunkRows(hunk)} language={change.language} />
+                          <DiffView rows={hunkRows(hunk)} language={change.language} mode={diffMode} />
                         </div>
                       </div>
                     );
@@ -362,20 +333,26 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
 
           {activeTab === "current" && current != null && (
             <div className="h-full overflow-auto">
-              <ReadOnlyCode text={current} language={change.language} />
+              <div className="py-2">
+                <CodeLines text={current} language={change.language} />
+              </div>
             </div>
           )}
 
           {activeTab === "proposed" && (
             <div className="flex h-full">
-              <div className="w-12 shrink-0 overflow-hidden border-r border-white/[0.04] bg-fp-surface py-3 pr-2 text-right font-mono text-[12.5px] leading-[22px] text-white/20 select-none">
+              <div
+                ref={gutterRef}
+                className="w-12 shrink-0 overflow-hidden border-r border-white/[0.05] bg-[#1c1d22] py-3 pr-2.5 text-right font-mono text-[12.5px] leading-[21px] text-white/22 select-none"
+                aria-hidden
+              >
                 {content.split("\n").map((_, index) => (
                   <div key={index}>{index + 1}</div>
                 ))}
               </div>
               <div className="relative flex-1 overflow-hidden">
-                <div ref={scrollRef} className="pointer-events-none absolute inset-0 overflow-y-auto overflow-x-hidden" aria-hidden>
-                  <pre className="m-0 w-full whitespace-pre-wrap break-words px-4 py-3 font-mono text-[12.5px] leading-[22px] text-fp-text">
+                <div ref={scrollRef} className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+                  <pre className="m-0 min-w-max whitespace-pre px-4 py-3 font-mono text-[12.5px] leading-[21px] text-[#e4e4ea]">
                     <code dangerouslySetInnerHTML={{ __html: highlightedEditor + "\n" }} />
                   </pre>
                 </div>
@@ -384,13 +361,19 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
                   value={content}
                   onChange={(event) => setContent(event.target.value)}
                   onScroll={() => {
-                    if (scrollRef.current && textareaRef.current) scrollRef.current.scrollTop = textareaRef.current.scrollTop;
+                    const area = textareaRef.current;
+                    if (!area) return;
+                    if (scrollRef.current) {
+                      scrollRef.current.scrollTop = area.scrollTop;
+                      scrollRef.current.scrollLeft = area.scrollLeft;
+                    }
+                    if (gutterRef.current) gutterRef.current.scrollTop = area.scrollTop;
                   }}
-                  className="absolute inset-0 h-full w-full resize-none overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words border-none bg-transparent px-4 py-3 font-mono text-[12.5px] leading-[22px] text-transparent outline-none"
-                  style={{ caretColor: "var(--color-fp-text)" }}
+                  className="absolute inset-0 h-full w-full resize-none overflow-auto whitespace-pre border-none bg-transparent px-4 py-3 font-mono text-[12.5px] leading-[21px] text-transparent outline-none"
+                  style={{ caretColor: "#ff4d94" }}
                   spellCheck={false}
                   readOnly={!onSave}
-                  wrap="soft"
+                  wrap="off"
                   aria-label="Proposed file"
                 />
               </div>

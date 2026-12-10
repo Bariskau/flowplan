@@ -1,0 +1,40 @@
+{
+  "title": "Retry failed uploads",
+  "description": "Uploads fail on flaky networks. Retry each chunk with backoff, and cover it with tests.",
+  "cards": [
+    {
+      "title": "Find how uploads are sent",
+      "card_type": "research",
+      "description": "Read the upload client and note where chunks are sent, how errors surface, and whether a retry helper already exists. Record the findings in the completion summary.",
+      "files": ["src/upload/client.ts", "src/lib/http.ts"],
+      "dependencies": []
+    },
+    {
+      "title": "Add a withRetry helper",
+      "card_type": "create",
+      "description": "Add withRetry(fn, { attempts, baseDelayMs }) with exponential backoff and jitter. It retries on network errors and 5xx responses only. Verify with a unit test of the delays.",
+      "file_changes": [
+        { "path": "src/lib/retry.ts", "change_type": "create", "summary": "Exponential backoff helper for async calls" }
+      ],
+      "dependencies": ["$0"]
+    },
+    {
+      "title": "Retry chunk uploads",
+      "card_type": "edit",
+      "description": "Wrap the chunk PUT in uploadChunk with withRetry, three attempts. Leave the final error unchanged so callers behave as before.",
+      "file_changes": [
+        { "path": "src/upload/client.ts", "change_type": "edit", "summary": "Retry failed chunk uploads up to three times" }
+      ],
+      "dependencies": ["$1"]
+    },
+    {
+      "title": "Test upload retries",
+      "card_type": "test",
+      "description": "Cover: a chunk that fails twice then succeeds, a chunk that always fails (three attempts, then the error), and a 4xx that is not retried. Run the upload test suite.",
+      "file_changes": [
+        { "path": "src/upload/client.test.ts", "change_type": "edit", "summary": "Retry cases for uploadChunk" }
+      ],
+      "dependencies": ["$2"]
+    }
+  ]
+}

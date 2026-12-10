@@ -364,6 +364,23 @@ pub fn chat_guide(plan: &Plan, cwd: &str) -> String {
     )
 }
 
+/// FlowPlan's skills, for agents that load them from the workspace.
+const SKILLS: &[(&str, &str)] = &[
+    ("flowplan-run-card", include_str!("../resources/skills/run-card.md")),
+    ("flowplan-plan-task", include_str!("../resources/skills/plan-task.md")),
+    ("flowplan-feedback", include_str!("../resources/skills/feedback.md")),
+];
+
+/// Writes the skills into a session folder as `.agents/skills/<name>/SKILL.md`.
+fn write_skills(dir: &std::path::Path) -> Result<(), String> {
+    for (name, text) in SKILLS {
+        let folder = dir.join(".agents").join("skills").join(name);
+        std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+        std::fs::write(folder.join("SKILL.md"), text).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 pub fn build_launch(tool: SessionTool, run: Option<CardRunRequest>) -> Result<Launch, String> {
     let mut launch = build_launch_inner(tool, run)?;
     let extra = crate::providers::launch_args(tool, &crate::providers::for_tool(tool));
@@ -464,6 +481,7 @@ fn build_launch_inner(tool: SessionTool, run: Option<CardRunRequest>) -> Result<
             std::fs::create_dir_all(&run.session_dir).map_err(|error| error.to_string())?;
             std::fs::write(run.session_dir.join("AGENTS.md"), run.guide)
                 .map_err(|error| error.to_string())?;
+            write_skills(&run.session_dir)?;
             let mut args = vec![
                 "--add-dir".into(),
                 run.session_dir.to_string_lossy().to_string(),
@@ -487,6 +505,15 @@ fn build_launch_inner(tool: SessionTool, run: Option<CardRunRequest>) -> Result<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn skills_have_front_matter() {
+        for (name, text) in super::SKILLS {
+            assert!(text.starts_with("---\n"), "{name}");
+            assert!(text.contains(&format!("name: {name}\n")), "{name}");
+            assert!(text.contains("description: "), "{name}");
+        }
+    }
+
     use super::*;
 
     #[test]

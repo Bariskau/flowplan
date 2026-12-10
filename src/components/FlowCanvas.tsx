@@ -642,7 +642,7 @@ function FlowCanvasInner({
   }, [ctxMenu]);
 
   return (
-    <div ref={flowRef} className="w-full h-full relative">
+    <div ref={flowRef} className="fp-canvas w-full h-full relative">
       <ReactFlow<FlowNode, Edge>
         nodes={nodes}
         edges={edges}
@@ -706,9 +706,12 @@ function FlowCanvasInner({
 
       {/* Custom zoom controls */}
       {readOnlyLabel && (
-        <div className="absolute top-[14px] right-[14px] flex items-center gap-2 animate-zoom-in">
-          <Sheet className=" px-3 h-8 rounded-full inline-flex items-center text-[11px] font-medium text-white/70">
+        // Below the toolbar, which floats over the top of the canvas.
+        <div className="pointer-events-none absolute left-1/2 top-[64px] z-[5] -translate-x-1/2 animate-zoom-in">
+          <Sheet className="inline-flex h-7 items-center gap-2 rounded-full px-3 text-[11.5px] font-medium text-white/75">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#b69cff]" aria-hidden />
             {readOnlyLabel}
+            <span className="text-white/35">· read only</span>
           </Sheet>
         </div>
       )}
@@ -730,7 +733,7 @@ function FlowCanvasInner({
       {/* Multi-select action bar */}
       {!readOnly && selectedNodeIds.length > 0 && (
         <Sheet
-          className=" absolute flex items-center gap-2 py-1.5 pl-3 pr-1.5 rounded-full animate-slide-up"
+          className="fp-selection-bar absolute z-[6] flex items-center gap-2 py-1.5 pl-3 pr-1.5 rounded-full animate-slide-up"
           style={{ bottom: 14, right: 14 }}
         >
           <span className="text-[12px] text-white/60 font-medium">

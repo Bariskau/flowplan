@@ -28,8 +28,11 @@ impl PlannerHandler {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct CreatePlanParams {
+    /// What the plan achieves, in a few words, e.g. "Retry failed uploads".
     title: String,
+    /// One emoji shown beside the title in the sidebar.
     icon: String,
+    /// The goal and the context a reader needs: why, what is in scope, what is not.
     description: String,
     /// Absolute path of the project folder the work happens in, normally your
     /// current working directory. It must exist. FlowPlan groups the plan
@@ -45,22 +48,33 @@ struct CreatePlanParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct CardEntry {
+    /// What is true when the card is done, e.g. "Retry chunk uploads".
     title: String,
+    /// What to do and why, decisions already made, and how to verify it.
+    /// Name files and functions. Two to six sentences.
     description: String,
+    /// research, planning, create, edit or test: what the card produces.
     card_type: CardType,
     /// Absolute folder of a different project, only for cards that work
     /// outside the plan's project (multi-repo plans). Omit otherwise.
     /// `repo` is accepted as a deprecated alias.
     #[serde(default, alias = "repo")]
     project_path: Option<String>,
+    /// Files the card reads for context, relative to the project folder.
     files: Vec<String>,
+    /// Cards that must be done first: existing card ids, or "$0", "$1", …
+    /// for cards earlier in this same call, by index. Link only real needs.
     dependencies: Vec<String>,
+    /// Files the card changes. Start with a one-line summary per file
+    /// (intent level); add code later with set_file_change.
     file_changes: Option<Vec<FileChangeEntry>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct AddCardsParams {
     plan_id: String,
+    /// All cards of the step at once, in order. The call adds all of them or,
+    /// if any is invalid, none.
     cards: Vec<CardEntry>,
 }
 
@@ -73,7 +87,9 @@ struct RemoveCardParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 struct GetCardsParams {
     plan_id: String,
+    /// Index of the first card to return, for paging. Default 0.
     offset: Option<usize>,
+    /// Most cards to return. Default: all.
     limit: Option<usize>,
 }
 
@@ -108,11 +124,13 @@ struct GetAllFeedbackParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 struct AnswerFeedbackParams {
     feedback_id: String,
+    /// The answer, short and specific. Markdown is rendered.
     answer: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct AcknowledgeFeedbackParams {
+    /// Directives and issues you acted on.
     feedback_ids: Vec<String>,
 }
 
@@ -120,6 +138,7 @@ struct AcknowledgeFeedbackParams {
 struct UpdateCardParams {
     plan_id: String,
     card_id: String,
+    /// Fields you omit stay as they are.
     title: Option<String>,
     description: Option<String>,
     card_type: Option<CardType>,
@@ -127,7 +146,9 @@ struct UpdateCardParams {
     /// string to reset it to the plan's project. `repo` is a deprecated alias.
     #[serde(default, alias = "repo")]
     project_path: Option<String>,
+    /// Replaces the list of files read for context.
     files: Option<Vec<String>>,
+    /// Replaces the card's dependencies (card ids). No cycles.
     dependencies: Option<Vec<String>>,
     /// Merged by path: files you list are added or updated, others kept.
     file_changes: Option<Vec<FileChangeEntry>>,
@@ -228,6 +249,11 @@ struct CompleteCardParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct GetExecutionGuideParams {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ValidatePlanParams {
+    plan_id: String,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct ReorderCardsParams {
@@ -961,6 +987,23 @@ impl PlannerHandler {
     }
 
     #[tool(
+        description = "Check a plan's graph: cycles, dependencies on missing cards, cards linked to nothing, cards that change the same file with no order between them, and cards with almost no description. Run it after building or changing a plan, and fix what it reports."
+    )]
+    async fn validate_plan(
+        &self,
+        Parameters(params): Parameters<ValidatePlanParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let state = self.state.read().await;
+        let Some(plan) = state.plans.iter().find(|plan| plan.id == params.plan_id) else {
+            return Ok(CallToolResult::error(vec![Content::text(format!(
+                "Plan '{}' not found. list_plans shows the ids.",
+                params.plan_id
+            ))]));
+        };
+        Ok(CallToolResult::success(vec![Content::text(validate(plan).to_string())]))
+    }
+
+    #[tool(
         description = "How to run a FlowPlan card: the start → work → verify → complete loop, how to write the summary, and when to ask the person. Read it before running a card if you were not given these instructions."
     )]
     async fn get_execution_guide(
@@ -1378,11 +1421,317 @@ impl PlannerHandler {
     }
 }
 
+/// Problems in a plan's graph that make it hard to run or to trust.
+fn validate(plan: &Plan) -> serde_json::Value {
+    use std::collections::{HashMap as Map, HashSet};
+    let ids: HashSet<&str> = plan.steps.iter().map(|card| card.id.as_str()).collect();
+    let title = |id: &str| {
+        plan.steps
+            .iter()
+            .find(|card| card.id == id)
+            .map(|card| card.title.clone())
+            .unwrap_or_else(|| id.to_string())
+    };
+    let mut problems = Vec::new();
+
+    for card in &plan.steps {
+        for dep in &card.dependencies {
+            if !ids.contains(dep.as_str()) {
+                problems.push(serde_json::json!({
+                    "kind": "missing_dependency",
+                    "cards": [card.id],
+                    "message": format!("\"{}\" depends on {dep}, which is not in this plan. Remove it or point it at an existing card.", card.title),
+                }));
+            }
+        }
+        if card.description.trim().len() < 20 {
+            problems.push(serde_json::json!({
+                "kind": "thin_description",
+                "cards": [card.id],
+                "message": format!("\"{}\" has almost no description. Say what to do, why, and how to verify it.", card.title),
+            }));
+        }
+    }
+
+    // Everything a card waits on, directly or not.
+    let deps: Map<&str, Vec<&str>> = plan
+        .steps
+        .iter()
+        .map(|card| (card.id.as_str(), card.dependencies.iter().map(String::as_str).filter(|id| ids.contains(id)).collect()))
+        .collect();
+    let ancestors = |start: &str| {
+        let mut seen = HashSet::new();
+        let mut stack: Vec<&str> = deps.get(start).cloned().unwrap_or_default();
+        while let Some(id) = stack.pop() {
+            if seen.insert(id) {
+                stack.extend(deps.get(id).cloned().unwrap_or_default());
+            }
+        }
+        seen
+    };
+    let mut in_cycle = HashSet::new();
+    for card in &plan.steps {
+        if ancestors(&card.id).contains(card.id.as_str()) {
+            in_cycle.insert(card.id.clone());
+        }
+    }
+    if !in_cycle.is_empty() {
+        let mut cards: Vec<String> = in_cycle.into_iter().collect();
+        cards.sort();
+        problems.push(serde_json::json!({
+            "kind": "cycle",
+            "cards": cards,
+            "message": format!("These cards wait on each other, so none can start: {}. Remove one link.", cards.iter().map(|id| title(id)).collect::<Vec<_>>().join(", ")),
+        }));
+    }
+
+    if plan.steps.len() > 1 {
+        let depended: HashSet<&str> = plan.steps.iter().flat_map(|card| card.dependencies.iter().map(String::as_str)).collect();
+        for card in &plan.steps {
+            if card.dependencies.is_empty() && !depended.contains(card.id.as_str()) {
+                problems.push(serde_json::json!({
+                    "kind": "isolated",
+                    "cards": [card.id],
+                    "message": format!("\"{}\" is linked to no other card. Link it if it needs or feeds another card; leave it if it is truly independent.", card.title),
+                }));
+            }
+        }
+    }
+
+    // Two cards changing one file need an order, or one overwrites the other.
+    let mut by_file: Map<&str, Vec<&str>> = Map::new();
+    for card in &plan.steps {
+        for path in card.file_changes.keys() {
+            by_file.entry(path.as_str()).or_default().push(card.id.as_str());
+        }
+    }
+    let mut files: Vec<_> = by_file.into_iter().filter(|(_, cards)| cards.len() > 1).collect();
+    files.sort();
+    for (path, cards) in files {
+        for (index, a) in cards.iter().enumerate() {
+            for b in &cards[index + 1..] {
+                if !ancestors(a).contains(b) && !ancestors(b).contains(a) {
+                    problems.push(serde_json::json!({
+                        "kind": "same_file_unordered",
+                        "cards": [a, b],
+                        "message": format!("\"{}\" and \"{}\" both change {path} with no order between them. Make one depend on the other.", title(a), title(b)),
+                    }));
+                }
+            }
+        }
+    }
+
+    let (mut intent, mut with_code) = (0, 0);
+    for change in plan.steps.iter().flat_map(|card| card.file_changes.values()) {
+        if change.content.is_empty() && change.hunks.is_empty() {
+            intent += 1;
+        } else {
+            with_code += 1;
+        }
+    }
+    serde_json::json!({
+        "ok": problems.is_empty(),
+        "cards": plan.steps.len(),
+        "problems": problems,
+        "fileChanges": { "intent": intent, "withCode": with_code },
+    })
+}
+
+fn guide_resources() -> Vec<rmcp::model::Resource> {
+    use rmcp::model::{AnnotateAble, RawResource};
+    GUIDES
+        .iter()
+        .map(|(uri, name, description, mime, _)| {
+            RawResource::new(*uri, *name)
+                .with_description(*description)
+                .with_mime_type(*mime)
+                .no_annotation()
+        })
+        .collect()
+}
+
+/// (uri, name, description, mime type, text)
+const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "flowplan://guide/planning",
+        "Planning guide",
+        "How to size, write and order cards so a plan can be reviewed and run card by card.",
+        "text/markdown",
+        include_str!("../resources/guide/planning.md"),
+    ),
+    (
+        "flowplan://guide/card-types",
+        "Card types",
+        "When to use research, planning, create, edit and test cards.",
+        "text/markdown",
+        include_str!("../resources/guide/card-types.md"),
+    ),
+    (
+        "flowplan://guide/dependencies",
+        "Dependencies",
+        "Which links to draw between cards, and which to leave out.",
+        "text/markdown",
+        include_str!("../resources/guide/dependencies.md"),
+    ),
+    (
+        "flowplan://guide/file-changes",
+        "File changes",
+        "Intent, snippet, diff and full: how much code to put in a card, with an example.",
+        "text/markdown",
+        include_str!("../resources/guide/file-changes.md"),
+    ),
+    (
+        "flowplan://guide/feedback",
+        "Feedback",
+        "Answering questions and acting on directives and issues the user left on cards.",
+        "text/markdown",
+        include_str!("../resources/guide/feedback.md"),
+    ),
+    (
+        "flowplan://guide/execution",
+        "Running a card",
+        "The start → work → verify → complete loop for running one card.",
+        "text/markdown",
+        crate::agents::EXECUTE_GUIDE,
+    ),
+    (
+        "flowplan://example/plan",
+        "Example plan",
+        "A small, complete plan in add_cards form, to copy the shape of.",
+        "application/json",
+        include_str!("../resources/guide/example-plan.json"),
+    ),
+];
+
+pub const INSTRUCTIONS: &str = include_str!("../resources/guide/instructions.md");
+
+fn prompt_text(name: &str, args: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    let arg = |key: &str| args.get(key).and_then(|value| value.as_str()).unwrap_or("").trim().to_string();
+    match name {
+        "plan_task" => Some(format!(
+            "Plan this task in FlowPlan: {goal}\n\n             Read flowplan://guide/planning and flowplan://example/plan first. Look at the code the task touches so the cards name real files and functions.              Then call create_plan with project_path set to the current working directory, add all cards with one add_cards call (file changes at intent level),              and run validate_plan until it reports no problems you can fix. Stop there and tell me the plan is ready; do not run any cards.",
+            goal = if arg("goal").is_empty() { "(describe the goal)".to_string() } else { arg("goal") }
+        )),
+        "address_feedback" => Some(format!(
+            "Go through the open feedback on FlowPlan plan {plan}.\n\n             Call get_all_feedback with this plan_id. For each item, read its card with get_card. Answer questions with answer_feedback.              For directives and issues, change the card (update_card or set_file_change) or explain why it is right, then acknowledge_feedback.              Finish with a short list of what you changed.",
+            plan = arg("plan_id")
+        )),
+        "run_card" => Some(format!(
+            "Run card {card} of FlowPlan plan {plan}.\n\n             Read flowplan://guide/execution, then follow it: get_card, start_card, do the work in this project, verify it, and complete_card with a handoff summary.              Run only this card.",
+            plan = arg("plan_id"),
+            card = arg("card_id")
+        )),
+        _ => None,
+    }
+}
+
 #[tool_handler]
 impl ServerHandler for PlannerHandler {
     fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("flowplan", "1.0.0"))
+        ServerInfo::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_resources()
+                .enable_prompts()
+                .build(),
+        )
+        .with_server_info(Implementation::new("flowplan", env!("CARGO_PKG_VERSION")))
+        .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ListResourcesResult, ErrorData> {
+        Ok(rmcp::model::ListResourcesResult::with_all_items(guide_resources()))
+    }
+
+    async fn list_resource_templates(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ListResourceTemplatesResult, ErrorData> {
+        use rmcp::model::{AnnotateAble, RawResourceTemplate};
+        Ok(rmcp::model::ListResourceTemplatesResult::with_all_items(vec![
+            RawResourceTemplate::new("flowplan://plans/{plan_id}", "Plan")
+                .with_description("A plan with all its cards and file changes, as JSON.")
+                .with_mime_type("application/json")
+                .no_annotation(),
+        ]))
+    }
+
+    async fn read_resource(
+        &self,
+        request: rmcp::model::ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ReadResourceResult, ErrorData> {
+        use rmcp::model::{ReadResourceResult, ResourceContents};
+        let uri = request.uri;
+        if let Some((_, _, _, mime, text)) = GUIDES.iter().find(|(candidate, ..)| *candidate == uri) {
+            let mut contents = ResourceContents::text(*text, uri.clone());
+            if let ResourceContents::TextResourceContents { mime_type, .. } = &mut contents {
+                *mime_type = Some((*mime).to_string());
+            }
+            return Ok(ReadResourceResult::new(vec![contents]));
+        }
+        if let Some(plan_id) = uri.strip_prefix("flowplan://plans/") {
+            let state = self.state.read().await;
+            let plan = state
+                .plans
+                .iter()
+                .find(|plan| plan.id == plan_id)
+                .ok_or_else(|| ErrorData::resource_not_found(format!("No plan with id {plan_id}. list_plans shows the ids."), None))?;
+            let text = serde_json::to_string_pretty(plan).unwrap_or_default();
+            let mut contents = ResourceContents::text(text, uri.clone());
+            if let ResourceContents::TextResourceContents { mime_type, .. } = &mut contents {
+                *mime_type = Some("application/json".to_string());
+            }
+            return Ok(ReadResourceResult::new(vec![contents]));
+        }
+        Err(ErrorData::resource_not_found(
+            format!("Unknown resource {uri}. resources/list shows the guides; plans are flowplan://plans/<plan_id>."),
+            None,
+        ))
+    }
+
+    async fn list_prompts(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ListPromptsResult, ErrorData> {
+        use rmcp::model::{Prompt, PromptArgument};
+        let required = |name: &str, description: &str| PromptArgument::new(name).with_description(description).with_required(true);
+        Ok(rmcp::model::ListPromptsResult::with_all_items(vec![
+            Prompt::new(
+                "plan_task",
+                Some("Turn a task into a FlowPlan plan for the user to review."),
+                Some(vec![required("goal", "What the plan should achieve.")]),
+            ),
+            Prompt::new(
+                "address_feedback",
+                Some("Answer and act on the open feedback of a plan."),
+                Some(vec![required("plan_id", "The plan whose feedback to handle.")]),
+            ),
+            Prompt::new(
+                "run_card",
+                Some("Run one card: start, work, verify, complete."),
+                Some(vec![required("plan_id", "The card's plan."), required("card_id", "The card to run.")]),
+            ),
+        ]))
+    }
+
+    async fn get_prompt(
+        &self,
+        request: rmcp::model::GetPromptRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::GetPromptResult, ErrorData> {
+        use rmcp::model::{GetPromptResult, PromptMessage, PromptMessageRole};
+        let args = request.arguments.unwrap_or_default();
+        let text = prompt_text(&request.name, &args).ok_or_else(|| {
+            ErrorData::invalid_params(format!("Unknown prompt {}. Use plan_task, address_feedback or run_card.", request.name), None)
+        })?;
+        Ok(GetPromptResult::new(vec![PromptMessage::new_text(PromptMessageRole::User, text)]))
     }
 }
 
@@ -1401,6 +1750,39 @@ mod tests {
             files: Vec::new(),
             dependencies: dependencies.iter().map(|d| d.to_string()).collect(),
             file_changes: None,
+        }
+    }
+
+    #[test]
+    fn validate_finds_cycles_and_unordered_files() {
+        let plan: Plan = serde_json::from_value(serde_json::json!({
+            "id": "p", "title": "t", "description": "", "createdAt": 0,
+            "steps": [
+                { "id": "a", "title": "A", "description": "Do the first thing and check it.", "type": "edit", "files": [], "dependencies": ["b"],
+                  "fileChanges": { "x.ts": { "summary": "s" } } },
+                { "id": "b", "title": "B", "description": "Do the second thing and check it.", "type": "edit", "files": [], "dependencies": ["a"] },
+                { "id": "c", "title": "C", "description": "Do the third thing and check it.", "type": "edit", "files": [], "dependencies": ["ghost"],
+                  "fileChanges": { "x.ts": { "summary": "s" } } }
+            ]
+        }))
+        .unwrap();
+        let report = validate(&plan);
+        let kinds: Vec<&str> = report["problems"].as_array().unwrap().iter().map(|p| p["kind"].as_str().unwrap()).collect();
+        assert!(kinds.contains(&"cycle"));
+        assert!(kinds.contains(&"missing_dependency"));
+        assert!(kinds.contains(&"same_file_unordered"));
+        assert_eq!(report["ok"], false);
+        assert_eq!(report["fileChanges"]["intent"], 2);
+    }
+
+    #[test]
+    fn guides_and_prompts_exist() {
+        assert!(INSTRUCTIONS.contains("validate_plan"));
+        assert!(GUIDES.iter().all(|(_, _, _, _, text)| !text.trim().is_empty()));
+        assert!(serde_json::from_str::<serde_json::Value>(include_str!("../resources/guide/example-plan.json")).is_ok());
+        let args = serde_json::Map::new();
+        for name in ["plan_task", "address_feedback", "run_card"] {
+            assert!(prompt_text(name, &args).is_some());
         }
     }
 

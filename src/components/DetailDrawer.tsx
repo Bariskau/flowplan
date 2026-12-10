@@ -11,6 +11,7 @@ import {
   Warning,
   CheckCircle,
   Copy,
+  ChatCircleText,
 } from "@phosphor-icons/react";
 import { TC, FB } from "../lib/theme";
 import { Md } from "../lib/markdown";
@@ -43,6 +44,10 @@ interface DetailDrawerProps {
   planProjectId?: string | null;
   /** Run status and actions, shown above the card's content. */
   runSection?: React.ReactNode;
+  /** Sends the feedback text to the plan's agent chat instead of saving it. */
+  onAskChat?: (cardId: string, type: "question" | "directive" | "issue", text: string) => void;
+  /** Who answers there, e.g. "Claude Code". */
+  chatAgentLabel?: string;
 }
 
 /* ---- Changes list ---- */
@@ -141,7 +146,7 @@ function ChangesSection({ card, onFileClick }: { card: Card; onFileClick: (path:
 }
 
 /* ---- Type icon helper ---- */
-function typeIcon(type: string) {
+export function typeIcon(type: string) {
   const props = { size: 12, weight: "regular" as const };
   switch (type) {
     case "research":
@@ -313,6 +318,8 @@ function DetailDrawer({
   projects = [],
   planProjectId = null,
   runSection,
+  onAskChat,
+  chatAgentLabel,
 }: DetailDrawerProps) {
   const [editing, setEditing] = useState(false);
   const [editTitle, setEditTitle] = useState(card.title);
@@ -371,6 +378,12 @@ function DetailDrawer({
     onAddFeedback(card.id, fbTab, fbText.trim());
     setFbText("");
   }, [onAddFeedback, card.id, fbTab, fbText]);
+
+  const handleAskChat = useCallback(() => {
+    if (!fbText.trim() || !onAskChat) return;
+    onAskChat(card.id, fbTab, fbText.trim());
+    setFbText("");
+  }, [onAskChat, card.id, fbTab, fbText]);
 
   const activeType = editing ? editType : card.type;
 
@@ -616,25 +629,37 @@ function DetailDrawer({
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                           e.preventDefault();
-                          handleAddFeedback();
+                          if (onAskChat && !e.shiftKey) handleAskChat();
+                          else handleAddFeedback();
                         }
                       }}
                     />
-                    <div className="flex items-center justify-between mt-1">
-                      <span className="text-[10px] text-white/20">Ctrl+Enter to send</span>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <span className="mr-auto text-[10.5px] text-white/25">
+                        {onAskChat ? "⌘↩ ask · ⇧⌘↩ save" : "⌘↩ to save"}
+                      </span>
                       <button
+                        type="button"
                         onClick={handleAddFeedback}
                         disabled={!fbText.trim()}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium border-none cursor-pointer transition-all duration-150
-                          ${
-                            fbText.trim()
-                              ? "bg-white/10 text-white/80 hover:bg-white/15"
-                              : "bg-transparent text-white/15 cursor-not-allowed"
-                          }`}
+                        title="Keep it on the card for the agent to pick up later"
+                        className="flex h-7 items-center gap-1.5 rounded-full border-none bg-transparent px-2.5 text-[12px] font-medium text-white/55 transition-colors enabled:hover:bg-white/[0.07] enabled:hover:text-white/85 disabled:cursor-not-allowed disabled:text-white/15"
                       >
                         <PaperPlaneTilt size={12} />
-                        <span className="mt-px">Send</span>
+                        {onAskChat ? "Save" : "Send"}
                       </button>
+                      {onAskChat && (
+                        <button
+                          type="button"
+                          onClick={handleAskChat}
+                          disabled={!fbText.trim()}
+                          title={`Send it to the plan's chat${chatAgentLabel ? ` with ${chatAgentLabel}` : ""} now`}
+                          className="flex h-7 items-center gap-1.5 rounded-full border-none bg-[#8b6cff] px-3 text-[12px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition-colors enabled:hover:bg-[#9a7dff] disabled:cursor-not-allowed disabled:bg-white/[0.06] disabled:text-white/20 disabled:shadow-none"
+                        >
+                          <ChatCircleText size={12} weight="fill" />
+                          Ask the chat
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

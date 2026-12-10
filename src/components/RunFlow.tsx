@@ -4,6 +4,7 @@
  * Each situation that can block or surprise a run has its own answer here.
  */
 import { Sheet } from "./ui/Sheet";
+import ClampedMarkdown from "./ui/ClampedMarkdown";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Play,
@@ -676,7 +677,9 @@ export function RunSection({
         <span className="ml-auto text-[10.5px] text-white/30">{relativeTime(run.finishedAt ?? run.startedAt)}</span>
       </div>
       {run.summary && (
-        <p className="mt-2 whitespace-pre-wrap text-[12px] leading-relaxed text-white/60">{run.summary}</p>
+        <div className="mt-2">
+          <ClampedMarkdown text={run.summary} lines={4} fontSize={12.5} />
+        </div>
       )}
       {canRun && (
         <div className="mt-3 flex flex-wrap gap-1.5">

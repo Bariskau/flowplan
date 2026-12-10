@@ -470,6 +470,8 @@ export async function ptySpawn(options: {
   projectId?: string | null;
   planId?: string | null;
   cardId?: string | null;
+  /** A plan chat's opening message. */
+  message?: string | null;
   cols: number;
   rows: number;
   onData: (bytes: Uint8Array) => void;

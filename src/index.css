@@ -3,6 +3,7 @@
 
 /* ── FlowPlan Design System (Stitch palette) ── */
 @theme {
+  --font-mono: "JetBrains Mono Variable", ui-monospace, Menlo, monospace;
   /* Background & Surfaces */
   --color-fp-bg: #191a1f;
   --color-fp-surface: rgba(255, 255, 255, 0.03);
@@ -746,11 +747,14 @@ button.fp-card-file:hover {
 }
 
 /* Plain surface for modals, context menus and toasts. */
-.fp-sheet {
-  position: relative;
-  background: #25262c;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 24px 64px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.3);
+/* In the components layer so utilities such as `fixed` still win. */
+@layer components {
+  .fp-sheet {
+    position: relative;
+    background: #25262c;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 24px 64px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.3);
+  }
 }
 
 /* Menus and lists that open from a button. */
@@ -935,4 +939,189 @@ button.fp-card-file:hover {
 .fp-split-caret:focus-visible {
   outline: 2px solid #0a84ff;
   outline-offset: -2px;
+}
+
+/* ---- Code and diffs ---- */
+.fp-code {
+  width: 100%;
+  min-width: max-content;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 21px;
+  font-variant-ligatures: none;
+  color: #e4e4ea;
+}
+.fp-code td {
+  padding: 0;
+  vertical-align: top;
+}
+.fp-code-num {
+  position: sticky;
+  left: 0;
+  width: 1%;
+  min-width: 44px;
+  padding: 0 10px 0 8px !important;
+  text-align: right;
+  color: rgba(255, 255, 255, 0.22);
+  background: #1c1d22;
+  user-select: none;
+  white-space: nowrap;
+}
+.fp-diff .fp-code-num + .fp-code-num {
+  left: 44px;
+}
+.fp-code-cell {
+  padding: 0 18px 0 10px !important;
+  white-space: pre;
+}
+.fp-code-text {
+  font: inherit;
+}
+.fp-code tr:hover .fp-code-cell {
+  background-color: rgba(255, 255, 255, 0.025);
+}
+.fp-diff-sign {
+  width: 18px;
+  text-align: center;
+  user-select: none;
+  color: rgba(255, 255, 255, 0.18);
+}
+.fp-diff tr.is-added,
+.fp-diff .fp-code-cell.is-added {
+  background: rgba(48, 209, 88, 0.085);
+}
+.fp-diff tr.is-removed,
+.fp-diff .fp-code-cell.is-removed {
+  background: rgba(255, 69, 58, 0.085);
+}
+.fp-diff tr.is-added .fp-code-num,
+.fp-diff .fp-code-num.is-added {
+  background: #1b2a22;
+  color: rgba(126, 226, 168, 0.55);
+}
+.fp-diff tr.is-removed .fp-code-num,
+.fp-diff .fp-code-num.is-removed {
+  background: #2c1d20;
+  color: rgba(255, 138, 128, 0.55);
+}
+.fp-diff tr.is-added .fp-diff-sign {
+  color: #30d158;
+}
+.fp-diff tr.is-removed .fp-diff-sign {
+  color: #ff6b61;
+}
+.fp-diff .fp-code-cell.is-empty,
+.fp-diff .fp-code-num.is-empty {
+  background: repeating-linear-gradient(135deg, transparent 0 6px, rgba(255, 255, 255, 0.018) 6px 12px);
+}
+.fp-diff-split .fp-diff-left {
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+}
+.fp-diff-split .fp-code-num + .fp-code-num {
+  left: auto;
+}
+.fp-diff-split .fp-code-num {
+  position: static;
+}
+mark.fp-word-added {
+  background: rgba(48, 209, 88, 0.28);
+  color: inherit;
+  border-radius: 3px;
+}
+mark.fp-word-removed {
+  background: rgba(255, 69, 58, 0.3);
+  color: inherit;
+  border-radius: 3px;
+}
+.fp-diff-gap td {
+  padding: 3px 0 !important;
+  background: rgba(182, 156, 255, 0.05);
+  border-block: 1px solid rgba(255, 255, 255, 0.04);
+}
+.fp-diff-gap-text {
+  position: sticky;
+  left: 0;
+  padding-left: 14px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: rgba(205, 184, 255, 0.6);
+}
+
+/* Who is on the plan: a pill the height of the toolbar controls. */
+.fp-avatars {
+  display: inline-flex;
+  height: 32px;
+  align-items: center;
+  padding: 0 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #2a2b31;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: background-color 0.12s;
+}
+.fp-avatars:hover,
+[data-open] > .fp-avatars {
+  background: #313238;
+}
+.fp-avatars:focus-visible {
+  outline: 2px solid #0a84ff;
+  outline-offset: 1px;
+}
+.fp-avatars-face {
+  position: relative;
+  display: inline-flex;
+  border-radius: 999px;
+  box-shadow: 0 0 0 2px #2a2b31;
+}
+.fp-avatars-face + .fp-avatars-face,
+.fp-avatars-face + .fp-avatars-more {
+  margin-left: -7px;
+}
+.fp-avatars-more {
+  position: relative;
+  display: inline-grid;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 5px;
+  place-items: center;
+  border-radius: 999px;
+  background: #3a3b42;
+  box-shadow: 0 0 0 2px #2a2b31;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+/* The title bar narrows when a side panel opens: labels give way first. */
+.fp-titlebar {
+  container: titlebar / inline-size;
+}
+@container titlebar (max-width: 720px) {
+  .fp-narrow-hide {
+    display: none !important;
+  }
+  .fp-split-main {
+    padding: 0 10px;
+  }
+}
+@container titlebar (max-width: 560px) {
+  .fp-narrow-hide-2 {
+    display: none !important;
+  }
+}
+@container titlebar (max-width: 400px) {
+  .fp-narrow-hide-3 {
+    display: none !important;
+  }
+}
+/* On a narrow canvas the selection bar sits above the zoom controls. */
+.fp-canvas {
+  container: canvas / inline-size;
+}
+@container canvas (max-width: 460px) {
+  .fp-selection-bar {
+    bottom: 56px !important;
+  }
 }

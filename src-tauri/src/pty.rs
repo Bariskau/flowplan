@@ -49,6 +49,21 @@ struct Session {
 #[derive(Default)]
 pub struct PtyManager {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// Plans whose chat is being started, so a second request is refused
+    /// before the first one has registered its session.
+    starting_chats: Mutex<std::collections::HashSet<String>>,
+}
+
+/// Releases a plan's chat reservation however pty_spawn returns.
+struct ChatReservation<'a> {
+    manager: &'a PtyManager,
+    plan_id: String,
+}
+
+impl Drop for ChatReservation<'_> {
+    fn drop(&mut self) {
+        lock(&self.manager.starting_chats).remove(&self.plan_id);
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -69,6 +84,18 @@ impl PtyManager {
         lock(&self.sessions)
             .get(id)
             .is_some_and(|session| lock(&session.info).exit_code.is_none())
+    }
+
+    /// The live chat about a plan, if one is open: a plan has one chat.
+    pub fn plan_chat(&self, plan_id: &str) -> Option<String> {
+        lock(&self.sessions).values().find_map(|session| {
+            let info = lock(&session.info);
+            (info.exit_code.is_none()
+                && info.card_id.is_none()
+                && info.tool != SessionTool::Shell
+                && info.plan_id.as_deref() == Some(plan_id))
+            .then(|| info.id.clone())
+        })
     }
 
     pub fn live_count(&self) -> usize {
@@ -121,6 +148,8 @@ pub async fn pty_spawn(
     project_id: Option<String>,
     plan_id: Option<String>,
     card_id: Option<String>,
+    // A plan chat's opening message, typed by the user in FlowPlan.
+    message: Option<String>,
     cols: u16,
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
@@ -168,6 +197,19 @@ pub async fn pty_spawn(
         ),
         _ => None,
     };
+    // One chat per plan: a live one, or one still starting, refuses another.
+    let _reservation = match &chat_plan {
+        Some(plan) => {
+            if manager.plan_chat(&plan.id).is_some() || !lock(&manager.starting_chats).insert(plan.id.clone()) {
+                return Err("This plan already has a chat.".to_string());
+            }
+            Some(ChatReservation {
+                manager: &manager,
+                plan_id: plan.id.clone(),
+            })
+        }
+        None => None,
+    };
     let project_id = card_target
         .as_ref()
         .map(|(_, _, project)| project.clone())
@@ -187,6 +229,9 @@ pub async fn pty_spawn(
     }
 
     let token = card_target.as_ref().map(|_| runs::new_token());
+    let chat_message = message
+        .map(|text| text.chars().filter(|c| *c == '\n' || !c.is_control()).collect::<String>())
+        .filter(|text| !text.trim().is_empty() && chat_plan.is_some());
     let message = card_target
         .as_ref()
         .map(|(plan, card, _)| agents::first_message(s, plan, card, &cwd));
@@ -202,7 +247,7 @@ pub async fn pty_spawn(
             }),
             (_, _, Some(guide)) => Some(CardRunRequest {
                 token: None,
-                message: None,
+                message: chat_message.as_deref(),
                 guide,
                 session_dir: sessions_dir().join(&session_id),
             }),

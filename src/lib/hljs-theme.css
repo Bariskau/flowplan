@@ -1,68 +1,63 @@
+/* Code colours in FlowPlan's palette: pink keywords, violet types,
+   green strings, blue calls, amber numbers. */
 .hljs-keyword,
 .hljs-selector-tag,
 .hljs-built_in,
-.hljs-name {
-  color: #c678dd;
+.hljs-name,
+.hljs-doctag,
+.hljs-meta .hljs-keyword {
+  color: #ff79b0;
 }
 .hljs-string,
-.hljs-attr {
-  color: #98c379;
+.hljs-regexp,
+.hljs-selector-attr,
+.hljs-addition {
+  color: #7ee2a8;
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-property {
+  color: #8fd4ff;
 }
 .hljs-number,
-.hljs-literal {
-  color: #d19a66;
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet {
+  color: #ffb86b;
 }
 .hljs-comment,
 .hljs-quote {
-  color: #5c6370;
+  color: #6b6d7a;
   font-style: italic;
 }
 .hljs-function .hljs-title,
-.hljs-title.function_ {
-  color: #61afef;
+.hljs-title.function_,
+.hljs-section {
+  color: #7cb4ff;
 }
 .hljs-type,
-.hljs-title.class_ {
-  color: #e5c07b;
+.hljs-title.class_,
+.hljs-title.class_.inherited__,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: #c4a8ff;
 }
 .hljs-variable,
-.hljs-template-variable {
-  color: #e06c75;
-}
+.hljs-template-variable,
 .hljs-params {
-  color: #abb2bf;
+  color: #e4e4ea;
 }
-.hljs-meta {
-  color: #61afef;
-}
-.hljs-regexp {
-  color: #56b6c2;
-}
+.hljs-variable.language_,
+.hljs-meta,
 .hljs-tag {
-  color: #e06c75;
-}
-.hljs-attribute {
-  color: #d19a66;
-}
-.hljs-symbol,
-.hljs-bullet {
-  color: #61afef;
-}
-.hljs-addition {
-  color: #98c379;
-  background: rgba(48, 209, 88, 0.08);
+  color: #b69cff;
 }
 .hljs-deletion {
-  color: #e06c75;
-  background: rgba(255, 69, 58, 0.08);
-}
-.hljs-section {
-  color: #61afef;
-  font-weight: bold;
+  color: #ff8a80;
 }
 .hljs-emphasis {
   font-style: italic;
 }
 .hljs-strong {
-  font-weight: bold;
+  font-weight: 600;
 }

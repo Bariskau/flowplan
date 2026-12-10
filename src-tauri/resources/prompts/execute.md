@@ -36,6 +36,10 @@ If the card is ambiguous, or doing it as written would clearly be a mistake (it 
 
 The person can leave feedback on a card from the graph: questions, directives and issues. Before you start, call `get_all_feedback` and read any items on this card. Directives are instructions that override the card text where they conflict. Answer questions with `answer_feedback`, and call `acknowledge_feedback` for directives and issues you acted on.
 
+# Messages from the graph
+
+While you work, the person can send into this terminal from the graph: a card reference such as `[card: <title> · <card_id>]`, or a note such as `A question about [card: …]: <text>`. Read the card with `get_card` before you answer. A question gets an answer here; an instruction for this card changes your work as a directive would; anything about another card is for later, so note it and finish this card first.
+
 # When something goes wrong
 
 - A tool call to `flowplan` fails: read the error, which usually says how to fix the call, and retry once. If FlowPlan seems unreachable, keep working and put the status and summary in your final message so the person can record it.

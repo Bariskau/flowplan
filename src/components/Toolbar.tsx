@@ -86,7 +86,7 @@ function ProjectChip({
       trigger={
         <button
           type="button"
-          className="fp-tool-pill max-w-[240px]"
+          className="fp-tool-pill max-w-[240px] shrink-0"
           title={!project ? "This plan has no project folder yet" : missing ? `Folder not found: ${project.path}` : project.path}
         >
         <span className="relative inline-flex text-white/70">
@@ -95,7 +95,7 @@ function ProjectChip({
             <span className="absolute -right-0.5 -top-0.5 h-[7px] w-[7px] rounded-full bg-[#f5b544] shadow-[0_0_0_2px_#2a2b31]" />
           )}
         </span>
-        <span className="truncate">{project ? project.name : "Choose folder"}</span>
+        <span className="fp-narrow-hide truncate">{project ? project.name : "Choose folder"}</span>
         </button>
       }
     >
@@ -192,19 +192,22 @@ function Toolbar({
         onRelinkProject={onRelinkProject}
         onRevealProject={onRevealProject}
       />
-      <div className="flex min-w-0 items-center gap-1.5 pl-1" data-tauri-drag-region="deep">
+      <div className="flex min-w-[48px] flex-1 items-center gap-1.5 pl-1" data-tauri-drag-region="deep">
         <h1 className="m-0 min-w-0 truncate text-[14px] font-semibold tracking-[-0.015em] text-white/95">
           {planTitle}
         </h1>
-        <span className="shrink-0 rounded-full bg-white/[0.09] px-2 py-[3px] text-[11px] font-semibold tabular-nums leading-none text-white/60" title={`${plan.steps.length} cards`}>
+        <span className="fp-narrow-hide shrink-0 rounded-full bg-white/[0.09] px-2 py-[3px] text-[11px] font-semibold tabular-nums leading-none text-white/60" title={`${plan.steps.length} cards`}>
           {plan.steps.length}
         </span>
-        <CopyRef planId={planId} />
+        <span className="fp-narrow-hide inline-flex">
+          <CopyRef planId={planId} />
+        </span>
+        <div className="min-w-2 flex-1 self-stretch" data-tauri-drag-region />
       </div>
 
-      <div className="min-w-4 flex-1 self-stretch" data-tauri-drag-region />
+      <div className="flex shrink-0 items-center gap-2.5">
 
-      <div className="fp-tool-group" role="toolbar" aria-label="Edit">
+      <div className="fp-tool-group fp-narrow-hide-2" role="toolbar" aria-label="Edit">
         <button type="button" className="fp-tool-btn" aria-label="Add card" title="Add card" onClick={onAddCard}>
           <Plus size={16} weight="bold" />
         </button>
@@ -224,7 +227,10 @@ function Toolbar({
               <span className="absolute inset-0 animate-ping rounded-full bg-[#0a84ff]/50" />
               <span className="h-2 w-2 rounded-full bg-[#0a84ff]" />
             </span>
-            <span className="tabular-nums">Running · {planRun.settled}/{planRun.total}</span>
+            <span className="tabular-nums">
+              <span className="fp-narrow-hide">Running · </span>
+              {planRun.settled}/{planRun.total}
+            </span>
             <Stop size={11} weight="fill" className="text-[#ff6b61]" />
           </button>
         ) : (
@@ -236,7 +242,7 @@ function Toolbar({
               title={`Run every card in dependency order with ${AGENT_LABEL[defaultAgent]}`}
             >
               <Play size={12} weight="fill" className="text-[#30d158]" />
-              Run plan
+              <span className="fp-narrow-hide">Run plan</span>
             </button>
             <DropdownMenu
               align="right"
@@ -260,7 +266,7 @@ function Toolbar({
           </div>
         ))}
 
-      {presence}
+      <span className="fp-narrow-hide-2 inline-flex">{presence}</span>
 
       {onToggleTerminal && (
         <div className="fp-split" role="group" aria-label="Agent chat">
@@ -300,7 +306,7 @@ function Toolbar({
         </div>
       )}
 
-      <div className="fp-tool-group" role="toolbar" aria-label="Views">
+      <div className="fp-tool-group fp-narrow-hide-3" role="toolbar" aria-label="Views">
         <button type="button" className="fp-tool-btn" aria-label="History" aria-pressed={historyOpen} title="History" onClick={onToggleHistory}>
           <ClockCounterClockwise size={16} />
         </button>
@@ -315,6 +321,7 @@ function Toolbar({
           <DropdownItem icon={<FileImage size={14} />} label="Export SVG" onClick={onExportSvg} />
           <DropdownItem icon={<BracketsAngle size={14} />} label="Export JSON" onClick={onExportJson} />
         </DropdownMenu>
+      </div>
       </div>
     </div>
   );

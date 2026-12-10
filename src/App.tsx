@@ -32,6 +32,9 @@ import Sidebar from "./components/Sidebar";
 import Toolbar from "./components/Toolbar";
 import FlowCanvas from "./components/FlowCanvas";
 import DetailDrawer from "./components/DetailDrawer";
+import CardCompare from "./components/CardCompare";
+import { getDefaultAgent, useDefaultAgent } from "./lib/defaultAgent";
+import { cardReference } from "./lib/cardRefs";
 import HistoryPanel from "./components/HistoryPanel";
 import CodeViewer from "./components/CodeViewer";
 import NewPlanModal from "./components/NewPlanModal";
@@ -1765,13 +1768,13 @@ export default function App() {
       setTerminalOpen(true);
       // One chat per plan: bring back the one that is open.
       const existing = terminals.chatForPlan(planId);
-      if (existing) {
+      if (existing && existing.info.tool !== tool) {
         terminals.setActive(existing.info.id);
-        if (existing.info.tool !== tool) showToast("This plan already has a chat", `Its ${TOOL_LABEL[existing.info.tool]} chat is open. Stop it to start another.`);
+        showToast("This plan already has a chat", `Its ${TOOL_LABEL[existing.info.tool]} chat is open. Stop it to start another.`);
         return;
       }
       try {
-        await terminals.spawn({ tool, planId });
+        await terminals.openChat(planId, tool);
       } catch (error) {
         showToast(`Could not start ${TOOL_LABEL[tool]}`, error instanceof Error ? error.message : String(error), true);
       }
@@ -1779,7 +1782,8 @@ export default function App() {
     [showToast],
   );
 
-  const planChatId = terminals.chatForPlan(activePlanId)?.info.id ?? null;
+  const planChatId = terminals.chatTarget(activePlanId)?.info.id ?? null;
+  const defaultAgent = useDefaultAgent();
   const handleSendToChat = useCallback(
     (cardId: string) => {
       const chat = planChatId ? terminals.get(planChatId) : null;
@@ -1790,6 +1794,21 @@ export default function App() {
       terminals.addCardReference(chat.info.id, card);
     },
     [planChatId],
+  );
+
+  // Feedback typed on a card, sent to the plan's chat as a message.
+  const handleAskChat = useCallback(
+    (cardId: string, type: "question" | "directive" | "issue", text: string) => {
+      const planId = activePlanIdRef.current;
+      const card = plansRef.current.find((candidate) => candidate.id === planId)?.steps.find((step) => step.id === cardId);
+      if (!planId || !card) return;
+      const lead = type === "question" ? "A question about" : type === "directive" ? "An instruction for" : "An issue with";
+      setTerminalOpen(true);
+      terminals
+        .ask(planId, getDefaultAgent(), `${lead} ${cardReference(card)}: ${text}`)
+        .catch((error) => showToast("Could not reach the chat", error instanceof Error ? error.message : String(error), true));
+    },
+    [showToast],
   );
 
   const handleRunCard = useCallback(
@@ -2424,10 +2443,6 @@ export default function App() {
   const canRunCards = api.isDesktop() && (!collabSessionForPlan || collabSessionForPlan.status === "hosting");
   const canvasReadOnlyLabel =
     historySnapshot && activeHistoryEntry ? `History snapshot · r${activeHistoryEntry.revision}` : undefined;
-  const historyDetailLabel =
-    activeHistoryEntry ? `History change · r${activeHistoryEntry.revision}` : "History change";
-  const historyBeforeLabel =
-    activeHistoryEntry ? `History before · r${activeHistoryEntry.revision}` : "History before";
   const canToolbarUndo = !canvasReadOnly && !undoRedoBusy && isUndoActionSafe(undoStack[undoStack.length - 1]);
   const canToolbarRedo = !canvasReadOnly && !undoRedoBusy && isUndoActionSafe(redoStack[redoStack.length - 1]);
   const undoDisabledReason =
@@ -2620,45 +2635,18 @@ export default function App() {
           </header>
         </div>
 
-      {histOpen && oldCard && (
-        <div
-          className="fp-dock-right w-[var(--spacing-fp-drawer)]"
-        >
-          <DetailDrawer
-            card={oldCard}
-            feedbacks={[]}
-            onClose={() => setOldCard(null)}
-            onAddFeedback={async () => {}}
-            onDeleteFeedback={async () => {}}
-            planTitle={historyBeforeLabel}
-            planId=""
-            onFileClick={onFileClick}
+      {histOpen && (histCard || oldCard) && (
+        <div className="fp-dock-right w-[var(--spacing-fp-drawer)]">
+          <CardCompare
+            before={oldCard}
+            after={histCard}
+            label={activeHistoryEntry ? `Revision ${activeHistoryEntry.revision}` : "History"}
             allCards={historySnapshot?.cards ?? steps}
-            onSelectCard={() => {}}
-            readOnly
-          />
-        </div>
-      )}
-
-      {histOpen && histCard && (
-        <div
-          className="fp-dock-right w-[var(--spacing-fp-drawer)]"
-        >
-          <DetailDrawer
-            card={histCard}
-            feedbacks={[]}
+            onFileClick={onFileClick}
             onClose={() => {
               setHistCard(null);
               setOldCard(null);
             }}
-            readOnly
-            onAddFeedback={() => {}}
-            onDeleteFeedback={() => {}}
-            planTitle={historyDetailLabel}
-            planId={historySnapshot?.id || plan?.id || ""}
-            onFileClick={onFileClick}
-            allCards={historySnapshot?.cards ?? [histCard]}
-            onSelectCard={() => {}}
           />
         </div>
       )}
@@ -2675,8 +2663,8 @@ export default function App() {
             onSelect={handleHistorySelect}
             onCardClick={(change) => {
               setSelectedCardId(null);
-              setHistCard(change.after || change.before || null);
-              setOldCard(change.before && change.after ? change.before : null);
+              setHistCard(change.after || null);
+              setOldCard(change.before || null);
             }}
             onClose={() => {
               setHistOpen(false);
@@ -2718,6 +2706,8 @@ export default function App() {
             card={selectedCard}
             projects={projects}
             planProjectId={plan?.projectId ?? null}
+            onAskChat={canRunCards && plan && !canvasReadOnly ? handleAskChat : undefined}
+            chatAgentLabel={TOOL_LABEL[(terminals.chatTarget(plan?.id)?.info.tool as CliTool | undefined) ?? defaultAgent]}
             runSection={
               plan && (canRunCards || (selectedCard.run && selectedCard.run.status !== "pending")) ? (
                 <RunSection
@@ -3061,20 +3051,28 @@ export default function App() {
 
       {toast && (
         <Sheet
-          className={`animate-toast fixed bottom-4 right-4 z-[1100] flex max-w-[320px] items-center gap-2.5 rounded-[16px] px-3.5 py-2.5 ${
-            toast.error ? "text-[#ff6b61]" : "text-white/85"
-          }`}
+          role={toast.error ? "alert" : "status"}
+          className="animate-toast fixed bottom-4 right-4 z-[1100] flex w-[320px] items-start gap-2.5 rounded-[14px] py-3 pl-3.5 pr-3"
         >
+          <span className={`mt-[5px] h-2 w-2 shrink-0 rounded-full ${toast.error ? "bg-[#ff6b61]" : "bg-[#30d158]"}`} aria-hidden />
           <div className="min-w-0 flex-1">
-            <div className="text-[12.5px] font-medium">{toast.text}</div>
-            {toast.file && <div className="mt-0.5 truncate font-mono text-[10.5px] text-white/40">{toast.file}</div>}
+            <div className={`text-[12.5px] font-semibold leading-snug ${toast.error ? "text-[#ff8a80]" : "text-white/92"}`}>{toast.text}</div>
+            {toast.file && (
+              <div
+                className={`mt-0.5 line-clamp-3 break-words text-[11.5px] leading-snug text-white/50 ${/\s/.test(toast.file) ? "" : "font-mono text-[11px]"}`}
+                title={toast.file}
+              >
+                {toast.file}
+              </div>
+            )}
           </div>
           <button
+            type="button"
             onClick={() => setToast(null)}
             aria-label="Dismiss"
-            className="shrink-0 cursor-pointer border-none bg-transparent p-0 text-white/35 transition-colors hover:text-white/70"
+            className="-mr-0.5 -mt-0.5 grid h-5 w-5 shrink-0 cursor-pointer place-items-center rounded-full border-none bg-transparent p-0 text-white/35 transition-colors hover:bg-white/[0.08] hover:text-white/80"
           >
-            <X size={12} />
+            <X size={11} weight="bold" />
           </button>
         </Sheet>
       )}

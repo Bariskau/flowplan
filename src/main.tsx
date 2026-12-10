@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import "./index.css";
 import "./lib/hljs-theme.css";
+import "@fontsource-variable/jetbrains-mono/wght.css";
 
 import { OVERLAY_TITLEBAR } from "./lib/platform";
 
