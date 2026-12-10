@@ -341,10 +341,10 @@ function Sidebar({
         unassigned.push(p);
       }
     }
-    // Most recently used project first: opened, or got a new plan.
-    const activity = (project: Project) =>
-      Math.max(project.lastOpenedAt || 0, ...plans.filter((p) => p.projectId === project.id).map((p) => p.createdAt || 0), project.createdAt || 0);
-    for (const project of [...projects].sort((a, b) => activity(b) - activity(a))) {
+    // Projects A to Z, so a folder stays where it is when one of its plans
+    // is opened; the plans inside, newest first.
+    const byName = (a: Project, b: Project) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
+    for (const project of [...projects].sort(byName)) {
       groups.push({
         kind: "project",
         key: project.id,
