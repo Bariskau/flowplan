@@ -199,15 +199,19 @@ class TerminalStore {
 
   /** The plan's chat: the open one, the one starting, or a new one. */
   openChat(planId: string, tool: SessionTool): Promise<TerminalEntry> {
-    const existing = this.chatForPlan(planId);
+    // A plan keeps one chat per agent: the open one comes back, another agent gets its own.
+    const existing = this.list().find(
+      (entry) => entry.info.planId === planId && !entry.info.cardId && entry.info.tool === tool && entry.info.exitCode == null,
+    );
     if (existing) {
       this.setActive(existing.info.id);
       return Promise.resolve(existing);
     }
-    const starting = this.startingChats.get(planId);
+    const key = `${planId}:${tool}`;
+    const starting = this.startingChats.get(key);
     if (starting) return starting;
-    const promise = this.spawn({ tool, planId }).finally(() => this.startingChats.delete(planId));
-    this.startingChats.set(planId, promise);
+    const promise = this.spawn({ tool, planId }).finally(() => this.startingChats.delete(key));
+    this.startingChats.set(key, promise);
     return promise;
   }
 

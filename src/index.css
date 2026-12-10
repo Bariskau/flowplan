@@ -358,6 +358,8 @@
 .fp-terminal-host {
   position: absolute;
   inset: 0;
+  /* content-box: xterm's fit reads the computed height, which must leave the padding out. */
+  box-sizing: content-box;
   padding: 8px 4px 18px 12px;
 }
 .fp-terminal-host .xterm,

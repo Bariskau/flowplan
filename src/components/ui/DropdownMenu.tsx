@@ -85,7 +85,7 @@ export function DropdownItem({ onClick, icon, label, danger, description, checke
       {icon && <span className={`flex w-4 shrink-0 items-center justify-center ${danger ? "" : "text-white/55"}`}>{icon}</span>}
       <span className="min-w-0 flex-1">
         <span className="block truncate">{label}</span>
-        {description && <span className="block truncate font-mono text-[10.5px] text-white/40">{description}</span>}
+        {description && <span className="block truncate text-[11px] text-white/45">{description}</span>}
       </span>
       {checked && <span className="shrink-0 text-[12px] text-[#0a84ff]">✓</span>}
     </button>

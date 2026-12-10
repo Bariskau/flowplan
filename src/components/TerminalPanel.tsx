@@ -23,6 +23,7 @@ import { STATUS_COPY, relativeTime } from "./RunFlow";
 import DropdownMenu, { DropdownItem } from "./ui/DropdownMenu";
 import ConfirmDialog from "./ui/ConfirmDialog";
 import ProviderLogo from "./ui/ProviderLogo";
+import { useInstalledAgents } from "../lib/defaultAgent";
 
 const MIN_WIDTH = 380;
 
@@ -217,6 +218,8 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
     [width, onResize],
   );
 
+  const installed = useInstalledAgents();
+
   const startSession = async (tool: SessionTool) => {
     if (!project) {
       onError("No project folder", "Choose the plan's project folder first, from the toolbar.");
@@ -362,9 +365,22 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
               )
             }
           >
-            <DropdownItem onClick={() => void startSession("claude")} icon={toolIcon("claude", 14)} label="Claude Code" description={planId ? "Chat about this plan" : undefined} />
-            <DropdownItem onClick={() => void startSession("codex")} icon={toolIcon("codex", 14)} label="Codex" />
-            <DropdownItem onClick={() => void startSession("agy")} icon={toolIcon("agy", 14)} label="Antigravity" />
+            {(["claude", "codex", "agy"] as const).map((tool) => {
+              const open = planId
+                ? list.some((entry) => entry.info.planId === planId && !entry.info.cardId && entry.info.tool === tool && entry.info.exitCode == null)
+                : false;
+              const missing = installed !== null && !installed.includes(tool);
+              return (
+                <DropdownItem
+                  key={tool}
+                  onClick={() => void startSession(tool)}
+                  icon={toolIcon(tool, 14)}
+                  label={TOOL_LABEL[tool]}
+                  disabled={missing}
+                  description={missing ? "Not installed" : open ? "Open: switch to its tab" : planId ? "New chat about this plan" : "New chat in this folder"}
+                />
+              );
+            })}
             <DropdownItem
               onClick={() => void startSession("shell")}
               icon={toolIcon("shell", 14)}
