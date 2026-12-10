@@ -170,14 +170,6 @@ struct UpdateCardParams {
     order: Option<u32>,
 }
 
-/// A proposed change to one file. Give as much detail as you have; start
-/// with `summary` alone and add code later with `set_file_change`.
-///
-/// Detail levels, derived from what you send:
-/// - intent: only `summary`.
-/// - snippet: `hunks` with `after` only.
-/// - diff: every hunk has `before` (exact current text) and `after`.
-/// - full: `content` holds the whole new file (best for new files).
 /// Why a card depends on another, and whether it has to wait for it.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct DependencyNoteEntry {
@@ -194,6 +186,14 @@ struct DependencyNoteEntry {
     reason: Option<String>,
 }
 
+/// A proposed change to one file. Give as much detail as you have; start
+/// with `summary` alone and add code later with `set_file_change`.
+///
+/// Detail levels, derived from what you send:
+/// - intent: only `summary`.
+/// - snippet: `hunks` with `after` only.
+/// - diff: every hunk has `before` (exact current text) and `after`.
+/// - full: `content` holds the whole new file (best for new files).
 #[derive(Debug, Deserialize, JsonSchema)]
 struct FileChangeEntry {
     /// File path, relative to the project folder.

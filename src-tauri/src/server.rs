@@ -15,11 +15,11 @@ use tokio_util::sync::CancellationToken;
 use tower_http::cors::CorsLayer;
 
 use crate::{
-    commands::{AddCardInput, HistoryQuery, UpdateCardInput},
-    state::{
-        self, Card, CardType, Feedback, FeedbackType, HistoryActor, HistoryChange,
-        HistoryChangeKind, HistorySource, Plan, Position, SharedState,
+    service::{
+        self, AddCardInput, HistoryMeta, HistoryQuery, NewFeedback, NewPlan, ServiceError,
+        UpdateCardInput,
     },
+    state::{FeedbackType, HistoryActor, Plan, Position, SharedState},
     tools::PlannerHandler,
 };
 
@@ -63,6 +63,19 @@ fn json_error(status: StatusCode, message: impl Into<String>) -> ApiError {
     (status, Json(serde_json::json!({ "error": message.into() })))
 }
 
+fn service_error(error: ServiceError) -> ApiError {
+    let status = match &error {
+        ServiceError::NotFound(_) => StatusCode::NOT_FOUND,
+        ServiceError::BadRequest(_) => StatusCode::BAD_REQUEST,
+        ServiceError::Conflict(_) => StatusCode::CONFLICT,
+    };
+    json_error(status, error)
+}
+
+fn ok() -> ApiResult {
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 fn header_str<'a>(headers: &'a HeaderMap, name: &'static str) -> Option<&'a str> {
     headers
         .get(name)
@@ -71,46 +84,19 @@ fn header_str<'a>(headers: &'a HeaderMap, name: &'static str) -> Option<&'a str>
         .filter(|value| !value.is_empty())
 }
 
-fn history_source_from_headers(headers: &HeaderMap) -> HistorySource {
-    match header_str(headers, "X-Flowplan-Source") {
-        Some("undo") => HistorySource::Undo,
-        Some("redo") => HistorySource::Redo,
-        Some("mcp") => HistorySource::Mcp,
-        Some("system") => HistorySource::System,
-        _ => HistorySource::Rest,
+/// History metadata from the `X-Flowplan-*` headers. `X-Flowplan-Tx` groups
+/// the writes of one step (an undo, say) into one history entry.
+fn history_from_headers(headers: &HeaderMap) -> HistoryMeta {
+    HistoryMeta {
+        actor: HistoryActor::Ui,
+        actor_id: service::history_actor_id(header_str(headers, "X-Flowplan-Actor")),
+        actor_avatar_seed: header_str(headers, "X-Flowplan-Avatar")
+            .map(|value| value.chars().take(96).collect::<String>())
+            .filter(|value| !value.is_empty()),
+        source: service::history_source(header_str(headers, "X-Flowplan-Source")),
+        tx_id: service::history_tx_id(header_str(headers, "X-Flowplan-Tx")),
     }
 }
-
-/// Groups the writes of one step (an undo, say) into one history entry.
-fn history_tx_id_from_headers(headers: &HeaderMap) -> Option<String> {
-    header_str(headers, "X-Flowplan-Tx")
-        .filter(|value| state::valid_id(value))
-        .map(str::to_string)
-}
-
-fn history_actor_id_from_headers(headers: &HeaderMap) -> Option<String> {
-    header_str(headers, "X-Flowplan-Actor")
-        .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
-        .map(|value| value.chars().take(48).collect::<String>())
-        .filter(|value| !value.is_empty())
-}
-
-fn history_actor_avatar_seed_from_headers(headers: &HeaderMap) -> Option<String> {
-    header_str(headers, "X-Flowplan-Avatar")
-        .map(|value| value.chars().take(96).collect::<String>())
-        .filter(|value| !value.is_empty())
-}
-
-fn parse_card_type(value: &str) -> CardType {
-    match value {
-        "research" => CardType::Research,
-        "planning" => CardType::Planning,
-        "create" => CardType::Create,
-        "test" => CardType::Test,
-        _ => CardType::Edit,
-    }
-}
-
 pub const SERVER_PORT: u16 = 3100;
 
 /// Browser origins that may call this server: the app's own webview and the
@@ -245,24 +231,17 @@ async fn add_feedback(
     Json(input): Json<FeedbackInput>,
 ) -> ApiResult {
     let mut state = st.write().await;
-    let feedback = Feedback {
-        id: state::gen_id("fb"),
-        card_id: input.card_id,
-        feedback_type: input.feedback_type,
-        text: input.text,
-        answer: None,
-        timestamp: state::now_millis(),
-        read: false,
-        owner_user_id: input.owner_user_id.unwrap_or_default(),
-        owner_username: input.owner_username.unwrap_or_default(),
-        owner_avatar_seed: input.owner_avatar_seed.unwrap_or_default(),
-        resolved: false,
-        sent_to_agent: false,
-        replies: Vec::new(),
-    };
-    let id = feedback.id.clone();
-    state.feedbacks.push(feedback);
-    state::save_state(&state);
+    let id = service::add_feedback(
+        &mut state,
+        NewFeedback {
+            card_id: input.card_id,
+            feedback_type: input.feedback_type,
+            text: input.text,
+            owner_user_id: input.owner_user_id,
+            owner_username: input.owner_username,
+            owner_avatar_seed: input.owner_avatar_seed,
+        },
+    );
     Ok(Json(serde_json::json!({ "id": id })))
 }
 
@@ -272,16 +251,8 @@ async fn answer_feedback(
     Json(input): Json<AnswerInput>,
 ) -> ApiResult {
     let mut state = st.write().await;
-    let Some(feedback) = state
-        .feedbacks
-        .iter_mut()
-        .find(|feedback| feedback.id == id)
-    else {
-        return Err(json_error(StatusCode::NOT_FOUND, "Feedback not found"));
-    };
-    feedback.add_agent_answer(input.answer);
-    state::save_state(&state);
-    Ok(Json(serde_json::json!({ "ok": true })))
+    service::answer_feedback(&mut state, &id, input.answer).map_err(service_error)?;
+    ok()
 }
 
 #[derive(Deserialize)]
@@ -295,20 +266,9 @@ async fn reply_feedback(
     Path(id): Path<String>,
     Json(input): Json<ReplyInput>,
 ) -> ApiResult {
-    if input.text.trim().is_empty() {
-        return Err(json_error(StatusCode::BAD_REQUEST, "Reply is empty"));
-    }
     let mut state = st.write().await;
-    let Some(feedback) = state
-        .feedbacks
-        .iter_mut()
-        .find(|feedback| feedback.id == id)
-    else {
-        return Err(json_error(StatusCode::NOT_FOUND, "Feedback not found"));
-    };
-    feedback.add_user_reply(input.text);
-    state::save_state(&state);
-    Ok(Json(serde_json::json!({ "ok": true })))
+    service::reply_feedback(&mut state, &id, input.text).map_err(service_error)?;
+    ok()
 }
 
 #[derive(Deserialize)]
@@ -324,21 +284,9 @@ async fn update_feedback(
     Json(input): Json<UpdateFeedbackInput>,
 ) -> ApiResult {
     let mut state = st.write().await;
-    let Some(feedback) = state
-        .feedbacks
-        .iter_mut()
-        .find(|feedback| feedback.id == id)
-    else {
-        return Err(json_error(StatusCode::NOT_FOUND, "Feedback not found"));
-    };
-    if let Some(resolved) = input.resolved {
-        feedback.resolved = resolved;
-    }
-    if let Some(sent) = input.sent_to_agent {
-        feedback.sent_to_agent = sent;
-    }
-    state::save_state(&state);
-    Ok(Json(serde_json::json!({ "ok": true })))
+    service::update_feedback(&mut state, &id, input.resolved, input.sent_to_agent)
+        .map_err(service_error)?;
+    ok()
 }
 
 async fn delete_feedback(
@@ -346,13 +294,8 @@ async fn delete_feedback(
     Path(id): Path<String>,
 ) -> ApiResult {
     let mut state = st.write().await;
-    let before = state.feedbacks.len();
-    state.feedbacks.retain(|feedback| feedback.id != id);
-    if state.feedbacks.len() == before {
-        return Err(json_error(StatusCode::NOT_FOUND, "Feedback not found"));
-    }
-    state::save_state(&state);
-    Ok(Json(serde_json::json!({ "ok": true })))
+    service::delete_feedback(&mut state, &id).map_err(service_error)?;
+    ok()
 }
 
 async fn create_plan_rest(
@@ -361,101 +304,27 @@ async fn create_plan_rest(
     Json(input): Json<CreatePlanInput>,
 ) -> ApiResult {
     let mut state = st.write().await;
-    let project_id = input.project_id.filter(|id| !id.is_empty());
-    if let Some(id) = &project_id {
-        if !state.projects.iter().any(|project| &project.id == id) {
-            return Err(json_error(StatusCode::NOT_FOUND, "Project not found"));
-        }
-    }
-    let plan = Plan {
-        id: state::gen_id("plan"),
-        title: input.title,
-        icon: input.icon,
-        description: input.description,
-        steps: Vec::new(),
-        created_at: state::now_millis(),
-        pinned: false,
-        project_id,
-        created_by: None,
-    };
-    let id = plan.id.clone();
-    state.plans.insert(0, plan.clone());
-    state::save_state(&state);
-    state::append_history_entry(
-        &plan,
-        state.positions.get(&id),
-        HistoryActor::Ui,
-        history_actor_id_from_headers(&headers),
-        history_actor_avatar_seed_from_headers(&headers),
-        history_source_from_headers(&headers),
-        None,
-        vec![HistoryChange {
-            kind: HistoryChangeKind::PlanCreated,
-            card_id: None,
-            title: Some(plan.title.clone()),
-            changed_fields: Vec::new(),
-            dependencies_added: Vec::new(),
-            dependencies_removed: Vec::new(),
-            files_added: Vec::new(),
-            files_removed: Vec::new(),
-            file_changes_updated: Vec::new(),
-            before: None,
-            after: None,
-        }],
-        Some("Created plan".to_string()),
-    );
+    let id = service::create_plan(
+        &mut state,
+        NewPlan {
+            title: input.title,
+            icon: input.icon,
+            description: input.description,
+            project_id: input.project_id,
+        },
+        history_from_headers(&headers),
+    )
+    .map_err(service_error)?;
     Ok(Json(serde_json::json!({ "id": id })))
 }
 
 async fn import_plan(
     AxumState(st): AxumState<SharedState>,
     headers: HeaderMap,
-    Json(mut plan): Json<Plan>,
+    Json(plan): Json<Plan>,
 ) -> ApiResult {
     let mut state = st.write().await;
-    state::adopt_foreign_plan(&mut state, &mut plan, None);
-    plan.id = state::gen_id("plan");
-    plan.created_at = state::now_millis();
-    let imported_ids: HashMap<String, String> = plan
-        .steps
-        .iter()
-        .map(|card| (card.id.clone(), state::gen_id("card")))
-        .collect();
-    for card in &mut plan.steps {
-        if let Some(new_id) = imported_ids.get(&card.id) {
-            card.id = new_id.clone();
-        }
-        card.dependencies = card
-            .dependencies
-            .iter()
-            .map(|dependency| {
-                imported_ids
-                    .get(dependency)
-                    .cloned()
-                    .unwrap_or_else(|| dependency.clone())
-            })
-            .collect();
-        card.dependency_notes = std::mem::take(&mut card.dependency_notes)
-            .into_iter()
-            .map(|(id, note)| (imported_ids.get(&id).cloned().unwrap_or(id), note))
-            .collect();
-    }
-    let id = plan.id.clone();
-    let title = plan.title.clone();
-    state.plans.insert(0, plan.clone());
-    state::save_state(&state);
-    let changes = state::build_history_changes(None, &plan);
-    state::append_history_entry(
-        &plan,
-        state.positions.get(&id),
-        HistoryActor::Ui,
-        history_actor_id_from_headers(&headers),
-        history_actor_avatar_seed_from_headers(&headers),
-        history_source_from_headers(&headers),
-        None,
-        changes,
-        Some("Imported plan".to_string()),
-    );
+    let (id, title) = service::import_plan(&mut state, plan, None, history_from_headers(&headers));
     Ok(Json(serde_json::json!({ "id": id, "title": title })))
 }
 
@@ -465,12 +334,8 @@ async fn save_positions(
     Json(positions): Json<HashMap<String, Position>>,
 ) -> ApiResult {
     let mut state = st.write().await;
-    if !state.plans.iter().any(|plan| plan.id == plan_id) {
-        return Err(json_error(StatusCode::NOT_FOUND, "Plan not found"));
-    }
-    state.positions.insert(plan_id, positions);
-    state::save_state(&state);
-    Ok(Json(serde_json::json!({ "ok": true })))
+    service::save_positions(&mut state, &plan_id, positions).map_err(service_error)?;
+    ok()
 }
 
 async fn add_card_rest(
@@ -480,50 +345,8 @@ async fn add_card_rest(
     Json(input): Json<AddCardInput>,
 ) -> ApiResult {
     let mut state = st.write().await;
-    let projects = state.projects.clone();
-    let Some(plan) = state.plans.iter_mut().find(|plan| plan.id == plan_id) else {
-        return Err(json_error(StatusCode::NOT_FOUND, "Plan not found"));
-    };
-    let before_plan = plan.clone();
-    let card_project =
-        state::card_project_choice(&projects, plan.project_id.as_deref(), input.project_id)
-            .map_err(|message| json_error(StatusCode::BAD_REQUEST, message))?;
-    let next_order = plan.steps.len() as u32;
-    let card = Card {
-        id: input.id.unwrap_or_else(|| state::gen_id("card")),
-        title: input.title,
-        description: input.description,
-        card_type: parse_card_type(&input.card_type),
-        project_id: card_project,
-        legacy_repo: String::new(),
-        run: Default::default(),
-        run_history: Vec::new(),
-        files: input.files,
-        dependencies: input.dependencies,
-        dependency_notes: input.dependency_notes,
-        file_changes: input.file_changes.unwrap_or_default(),
-        order: input.order.unwrap_or(next_order),
-    };
-    if plan.steps.iter().any(|existing| existing.id == card.id) {
-        return Err(json_error(StatusCode::CONFLICT, "Card already exists"));
-    }
-    let id = card.id.clone();
-    plan.steps.push(card);
-    let after_plan = plan.clone();
-    let snapshot_positions = state.positions.get(&plan_id).cloned();
-    state::save_state(&state);
-    let changes = state::build_history_changes(Some(&before_plan), &after_plan);
-    state::append_history_entry(
-        &after_plan,
-        snapshot_positions.as_ref(),
-        HistoryActor::Ui,
-        history_actor_id_from_headers(&headers),
-        history_actor_avatar_seed_from_headers(&headers),
-        history_source_from_headers(&headers),
-        history_tx_id_from_headers(&headers),
-        changes,
-        None,
-    );
+    let id = service::add_card(&mut state, &plan_id, input, history_from_headers(&headers))
+        .map_err(service_error)?;
     Ok(Json(serde_json::json!({ "id": id })))
 }
 
@@ -534,58 +357,9 @@ async fn update_card_rest(
     Json(input): Json<UpdateCardInput>,
 ) -> ApiResult {
     let mut state = st.write().await;
-    let projects = state.projects.clone();
-    let Some(plan) = state.plans.iter_mut().find(|plan| plan.id == plan_id) else {
-        return Err(json_error(StatusCode::NOT_FOUND, "Plan not found"));
-    };
-    let before_plan = plan.clone();
-    let plan_project_id = plan.project_id.clone();
-    let Some(card) = plan.steps.iter_mut().find(|card| card.id == card_id) else {
-        return Err(json_error(StatusCode::NOT_FOUND, "Card not found"));
-    };
-    if let Some(value) = input.title {
-        card.title = value;
-    }
-    if let Some(value) = input.description {
-        card.description = value;
-    }
-    if let Some(value) = input.card_type {
-        card.card_type = parse_card_type(&value);
-    }
-    if let Some(value) = input.project_id {
-        card.project_id =
-            state::card_project_choice(&projects, plan_project_id.as_deref(), Some(value))
-                .map_err(|message| json_error(StatusCode::BAD_REQUEST, message))?;
-    }
-    if let Some(value) = input.files {
-        card.files = value;
-    }
-    if let Some(value) = input.dependencies {
-        card.dependencies = value;
-    }
-    if let Some(value) = input.dependency_notes {
-        card.dependency_notes = value;
-    }
-    card.prune_dependency_notes();
-    if let Some(value) = input.file_changes {
-        card.file_changes = value;
-    }
-    let after_plan = plan.clone();
-    let snapshot_positions = state.positions.get(&plan_id).cloned();
-    state::save_state(&state);
-    let changes = state::build_history_changes(Some(&before_plan), &after_plan);
-    state::append_history_entry(
-        &after_plan,
-        snapshot_positions.as_ref(),
-        HistoryActor::Ui,
-        history_actor_id_from_headers(&headers),
-        history_actor_avatar_seed_from_headers(&headers),
-        history_source_from_headers(&headers),
-        history_tx_id_from_headers(&headers),
-        changes,
-        None,
-    );
-    Ok(Json(serde_json::json!({ "ok": true })))
+    let meta = history_from_headers(&headers);
+    service::update_card(&mut state, &plan_id, &card_id, input, meta).map_err(service_error)?;
+    ok()
 }
 
 async fn delete_card_rest(
@@ -594,58 +368,9 @@ async fn delete_card_rest(
     Path((plan_id, card_id)): Path<(String, String)>,
 ) -> ApiResult {
     let mut state = st.write().await;
-    let Some(plan_index) = state.plans.iter().position(|plan| plan.id == plan_id) else {
-        return Err(json_error(StatusCode::NOT_FOUND, "Plan not found"));
-    };
-    let before_plan = state.plans[plan_index].clone();
-    let removed_title = before_plan
-        .steps
-        .iter()
-        .find(|card| card.id == card_id)
-        .map(|card| card.title.clone())
-        .unwrap_or_else(|| "Untitled".to_string());
-
-    let removed = {
-        let plan = &mut state.plans[plan_index];
-        let before = plan.steps.len();
-        plan.steps.retain(|card| card.id != card_id);
-        if plan.steps.len() == before {
-            false
-        } else {
-            for card in &mut plan.steps {
-                card.dependencies
-                    .retain(|dependency| dependency != &card_id);
-            }
-            true
-        }
-    };
-
-    if !removed {
-        return Err(json_error(StatusCode::NOT_FOUND, "Card not found"));
-    }
-
-    if let Some(plan_positions) = state.positions.get_mut(&plan_id) {
-        plan_positions.remove(&card_id);
-    }
-    state
-        .feedbacks
-        .retain(|feedback| feedback.card_id != card_id);
-    let after_plan = state.plans[plan_index].clone();
-    let snapshot_positions = state.positions.get(&plan_id).cloned();
-    state::save_state(&state);
-    let changes = state::build_history_changes(Some(&before_plan), &after_plan);
-    state::append_history_entry(
-        &after_plan,
-        snapshot_positions.as_ref(),
-        HistoryActor::Ui,
-        history_actor_id_from_headers(&headers),
-        history_actor_avatar_seed_from_headers(&headers),
-        history_source_from_headers(&headers),
-        history_tx_id_from_headers(&headers),
-        changes,
-        Some(format!("Removed card: {removed_title}")),
-    );
-    Ok(Json(serde_json::json!({ "ok": true })))
+    let meta = history_from_headers(&headers);
+    service::delete_card(&mut state, &plan_id, &card_id, meta).map_err(service_error)?;
+    ok()
 }
 
 async fn delete_plan(
@@ -653,16 +378,8 @@ async fn delete_plan(
     Path(plan_id): Path<String>,
 ) -> ApiResult {
     let mut state = st.write().await;
-    let before = state.plans.len();
-    state.plans.retain(|plan| plan.id != plan_id);
-    if state.plans.len() == before {
-        return Err(json_error(StatusCode::NOT_FOUND, "Plan not found"));
-    }
-    state.positions.remove(&plan_id);
-    state::prune_orphan_feedback(&mut state);
-    state::save_state(&state);
-    state::delete_history(&plan_id);
-    Ok(Json(serde_json::json!({ "ok": true })))
+    service::delete_plan(&mut state, &plan_id).map_err(service_error)?;
+    ok()
 }
 
 async fn fork_plan_rest(
@@ -672,125 +389,14 @@ async fn fork_plan_rest(
     Json(input): Json<ForkPlanInput>,
 ) -> ApiResult {
     let mut state = st.write().await;
-    let Some(source_plan) = state.plans.iter().find(|plan| plan.id == plan_id).cloned() else {
-        return Err(json_error(StatusCode::NOT_FOUND, "Plan not found"));
-    };
-
-    let source_positions = state.positions.get(&plan_id).cloned();
-    let next_plan_id = state::gen_id("plan");
-    let next_title = input
-        .title
-        .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| format!("{} local copy", source_plan.title));
-
-    let card_id_map: HashMap<String, String> = source_plan
-        .steps
-        .iter()
-        .map(|card| (card.id.clone(), state::gen_id("card")))
-        .collect();
-
-    let next_steps = source_plan
-        .steps
-        .iter()
-        .map(|card| Card {
-            id: card_id_map
-                .get(&card.id)
-                .cloned()
-                .unwrap_or_else(|| state::gen_id("card")),
-            title: card.title.clone(),
-            description: card.description.clone(),
-            card_type: card.card_type.clone(),
-            project_id: card.project_id.clone(),
-            legacy_repo: String::new(),
-            run: Default::default(),
-            run_history: Vec::new(),
-            files: card.files.clone(),
-            dependencies: card
-                .dependencies
-                .iter()
-                .map(|dependency| {
-                    card_id_map
-                        .get(dependency)
-                        .cloned()
-                        .unwrap_or_else(|| dependency.clone())
-                })
-                .collect(),
-            dependency_notes: card
-                .dependency_notes
-                .iter()
-                .map(|(dependency, note)| {
-                    (
-                        card_id_map
-                            .get(dependency)
-                            .cloned()
-                            .unwrap_or_else(|| dependency.clone()),
-                        note.clone(),
-                    )
-                })
-                .collect(),
-            file_changes: card.file_changes.clone(),
-            order: card.order,
-        })
-        .collect::<Vec<_>>();
-
-    let next_positions = source_positions
-        .as_ref()
-        .map(|positions| {
-            positions
-                .iter()
-                .filter_map(|(card_id, position)| {
-                    card_id_map
-                        .get(card_id)
-                        .cloned()
-                        .map(|next_card_id| (next_card_id, position.clone()))
-                })
-                .collect::<HashMap<_, _>>()
-        })
-        .unwrap_or_default();
-
-    let forked_plan = Plan {
-        id: next_plan_id.clone(),
-        title: next_title.clone(),
-        icon: source_plan.icon.clone(),
-        description: source_plan.description.clone(),
-        steps: next_steps,
-        created_at: state::now_millis(),
-        pinned: false,
-        project_id: source_plan.project_id.clone(),
-        created_by: None,
-    };
-
-    state.plans.insert(0, forked_plan.clone());
-    state.positions.insert(next_plan_id.clone(), next_positions);
-    state::save_state(&state);
-    state::append_history_entry(
-        &forked_plan,
-        state.positions.get(&next_plan_id),
-        HistoryActor::Ui,
-        history_actor_id_from_headers(&headers),
-        history_actor_avatar_seed_from_headers(&headers),
-        history_source_from_headers(&headers),
-        None,
-        vec![HistoryChange {
-            kind: HistoryChangeKind::PlanCreated,
-            card_id: None,
-            title: Some(next_title.clone()),
-            changed_fields: Vec::new(),
-            dependencies_added: Vec::new(),
-            dependencies_removed: Vec::new(),
-            files_added: Vec::new(),
-            files_removed: Vec::new(),
-            file_changes_updated: Vec::new(),
-            before: None,
-            after: None,
-        }],
-        Some("Saved local copy".to_string()),
-    );
-
-    Ok(Json(
-        serde_json::json!({ "id": next_plan_id, "title": next_title }),
-    ))
+    let (id, title) = service::fork_plan(
+        &mut state,
+        &plan_id,
+        input.title,
+        history_from_headers(&headers),
+    )
+    .map_err(service_error)?;
+    Ok(Json(serde_json::json!({ "id": id, "title": title })))
 }
 
 async fn toggle_pin(
@@ -798,12 +404,7 @@ async fn toggle_pin(
     Path(plan_id): Path<String>,
 ) -> ApiResult {
     let mut state = st.write().await;
-    let Some(plan) = state.plans.iter_mut().find(|plan| plan.id == plan_id) else {
-        return Err(json_error(StatusCode::NOT_FOUND, "Plan not found"));
-    };
-    plan.pinned = !plan.pinned;
-    let pinned = plan.pinned;
-    state::save_state(&state);
+    let pinned = service::toggle_pin(&mut state, &plan_id).map_err(service_error)?;
     Ok(Json(serde_json::json!({ "ok": true, "pinned": pinned })))
 }
 
@@ -813,22 +414,7 @@ async fn get_history(
     Query(query): Query<HistoryQuery>,
 ) -> Json<serde_json::Value> {
     let _guard = st.read().await;
-    let history = state::load_history(&plan_id);
-    let total = history.entries.len();
-    let offset = query.offset.unwrap_or(0).min(total);
-    let limit = query.limit.unwrap_or(20).clamp(1, 100);
-    let end = total.saturating_sub(offset);
-    let start = end.saturating_sub(limit);
-    let entries = history.entries[start..end].to_vec();
-    Json(serde_json::json!({
-        "planId": history.plan_id,
-        "entries": entries,
-        "total": total,
-        "offset": offset,
-        "limit": limit,
-        "hasMore": start > 0,
-        "hasPrevious": offset > 0,
-    }))
+    Json(service::history_page(&plan_id, &query))
 }
 
 async fn clear_history(
@@ -836,7 +422,7 @@ async fn clear_history(
     Path(plan_id): Path<String>,
 ) -> Json<serde_json::Value> {
     let _guard = st.write().await;
-    state::delete_history(&plan_id);
+    service::clear_history(&plan_id);
     Json(serde_json::json!({ "ok": true }))
 }
 

@@ -9,6 +9,7 @@ mod providers;
 mod pty;
 mod runs;
 mod server;
+mod service;
 mod state;
 mod tools;
 

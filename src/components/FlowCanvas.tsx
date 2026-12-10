@@ -374,7 +374,7 @@ function computeLayout(cards: Card[]): Record<string, { x: number; y: number }> 
 }
 
 /* Line style by kind: solid waits, dotted only informs, dashed shares a file. */
-const EDGE_DASH: Record<DependencyKind, string | undefined> = { blocks: undefined, informs: "1.5 4", same_file: "6 4" };
+const EDGE_DASH: Record<DependencyKind, string> = { blocks: "none", informs: "1.5 4", same_file: "6 4" };
 
 function cardsToEdges(cards: Card[], hovered: string | null): Edge[] {
   const edges: Edge[] = [];

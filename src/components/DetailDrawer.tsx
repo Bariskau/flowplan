@@ -172,7 +172,10 @@ function ReasonText({ reason, editable, onSave }: { reason: string; editable: bo
     <button
       type="button"
       disabled={!editable}
-      onClick={() => setEditing(true)}
+      onClick={() => {
+        setDraft(reason);
+        setEditing(true);
+      }}
       className={`mt-0.5 block w-full border-none bg-transparent p-0 text-left text-[12px] leading-snug ${reason ? "text-[#9aa0a6]" : "text-[#9aa0a6]/60"} ${editable ? "cursor-text hover:text-[#bdc1c6]" : ""}`}
     >
       {reason || "Add a reason"}
@@ -382,7 +385,7 @@ function feedbackState(fb: Feedback): FeedbackState {
   if (thread.length) {
     return fb.sentToAgent
       ? { label: "Reply sent to the agent", dot: "bg-[#60a5fa]", text: "text-[#93c5fd]" }
-      : { label: "Reply · the agent reads it on its next run", dot: "bg-[#9aa0a6]", text: "text-[#9aa0a6]" };
+      : { label: "Waiting for the agent", dot: "bg-[#9aa0a6]", text: "text-[#9aa0a6]" };
   }
   if (fb.read) return { label: "Seen by the agent", dot: "bg-[#0bd972]", text: "text-[#7ee2ad]" };
   if (fb.sentToAgent) return { label: "Sent to the agent", dot: "bg-[#60a5fa]", text: "text-[#93c5fd]" };
@@ -395,7 +398,7 @@ function LinkButton({ children, onClick }: { children: React.ReactNode; onClick:
     <button
       type="button"
       onClick={onClick}
-      className="border-none bg-transparent p-0 text-[12px] font-medium text-[#bdc1c6] transition-colors hover:text-[#f1f3f4]"
+      className="shrink-0 whitespace-nowrap border-none bg-transparent p-0 text-[12px] font-medium text-[#bdc1c6] transition-colors hover:text-[#f1f3f4]"
     >
       {children}
     </button>
@@ -824,7 +827,6 @@ function DetailDrawer({
   const [editType, setEditType] = useState(card.type);
   const [editProjectId, setEditProjectId] = useState(card.projectId ?? "");
   const [editFiles, setEditFiles] = useState(card.files.join("\n"));
-  const [editDeps, setEditDeps] = useState<string[]>(card.dependencies);
   const [descPreview, setDescPreview] = useState(false);
 
   const planProject = projects.find((project) => project.id === planProjectId) ?? null;
@@ -837,7 +839,6 @@ function DetailDrawer({
     setEditType(card.type);
     setEditProjectId(card.projectId ?? "");
     setEditFiles(card.files.join("\n"));
-    setEditDeps([...card.dependencies]);
     setEditing(true);
   }, [card]);
 
@@ -853,10 +854,9 @@ function DetailDrawer({
       type: editType,
       projectId: editProjectId,
       files,
-      dependencies: editDeps,
     });
     setEditing(false);
-  }, [onEditCard, planId, card.id, editTitle, editDesc, editType, editProjectId, editFiles, editDeps]);
+  }, [onEditCard, planId, card.id, editTitle, editDesc, editType, editProjectId, editFiles]);
 
   const cancelEdit = useCallback(() => setEditing(false), []);
 

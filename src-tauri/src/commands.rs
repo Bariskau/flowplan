@@ -1,35 +1,12 @@
 use std::collections::HashMap;
 
-use serde::Deserialize;
 use tauri::State as TauriState;
 
+use crate::service::{self, HistoryMeta, NewFeedback, NewPlan, ServiceError};
+use crate::service::{AddCardInput, HistoryQuery, UpdateCardInput};
 use crate::state::{
-    self, AppState, Card, CardType, Feedback, FeedbackType, HistoryActor, HistoryChange,
-    HistoryChangeKind, HistorySource, Plan, Position, SharedState,
+    self, AppState, Feedback, FeedbackType, HistoryActor, Plan, Position, SharedState,
 };
-
-fn history_source_from_value(source: Option<String>) -> HistorySource {
-    match source.as_deref() {
-        Some("undo") => HistorySource::Undo,
-        Some("redo") => HistorySource::Redo,
-        Some("mcp") => HistorySource::Mcp,
-        Some("system") => HistorySource::System,
-        _ => HistorySource::Rest,
-    }
-}
-
-/// A client-made transaction id groups the writes of one step into one history
-/// entry. Only short, plain ids are kept.
-fn history_tx_id(tx_id: Option<String>) -> Option<String> {
-    tx_id.filter(|value| state::valid_id(value))
-}
-
-fn history_actor_id(actor_id: Option<String>) -> Option<String> {
-    actor_id
-        .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
-        .map(|value| value.chars().take(48).collect::<String>())
-        .filter(|value| !value.is_empty())
-}
 
 fn history_actor_avatar_seed(actor_avatar_seed: Option<String>) -> Option<String> {
     actor_avatar_seed
@@ -38,140 +15,24 @@ fn history_actor_avatar_seed(actor_avatar_seed: Option<String>) -> Option<String
         .filter(|value| !value.is_empty())
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AddCardInput {
-    pub id: Option<String>,
-    pub title: String,
-    pub description: String,
-    #[serde(rename = "type")]
-    pub card_type: String,
-    /// `None` = the plan's project.
-    #[serde(default)]
-    pub project_id: Option<String>,
-    #[serde(default)]
-    pub files: Vec<String>,
-    #[serde(default)]
-    pub dependencies: Vec<String>,
-    #[serde(default)]
-    pub dependency_notes: HashMap<String, state::DependencyNote>,
-    #[serde(rename = "fileChanges")]
-    pub file_changes: Option<HashMap<String, state::FileChange>>,
-    pub order: Option<u32>,
+/// History metadata for a write made from this window's UI.
+fn ui_history(
+    source: Option<String>,
+    actor_id: Option<String>,
+    actor_avatar_seed: Option<String>,
+    tx_id: Option<String>,
+) -> HistoryMeta {
+    HistoryMeta {
+        actor: HistoryActor::Ui,
+        actor_id: service::history_actor_id(actor_id.as_deref()),
+        actor_avatar_seed: history_actor_avatar_seed(actor_avatar_seed),
+        source: service::history_source(source.as_deref()),
+        tx_id: service::history_tx_id(tx_id.as_deref()),
+    }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateCardInput {
-    pub title: Option<String>,
-    pub description: Option<String>,
-    #[serde(rename = "type")]
-    pub card_type: Option<String>,
-    /// `Some("")` resets the card to the plan's project.
-    pub project_id: Option<String>,
-    pub files: Option<Vec<String>>,
-    pub dependencies: Option<Vec<String>>,
-    pub dependency_notes: Option<HashMap<String, state::DependencyNote>>,
-    #[serde(rename = "fileChanges")]
-    pub file_changes: Option<HashMap<String, state::FileChange>>,
-}
-
-#[derive(Debug, Clone, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct HistoryQuery {
-    pub offset: Option<usize>,
-    pub limit: Option<usize>,
-}
-
-fn fork_plan_snapshot(
-    source_plan: &Plan,
-    source_positions: Option<&HashMap<String, Position>>,
-    title: Option<String>,
-) -> (Plan, HashMap<String, Position>) {
-    let next_plan_id = state::gen_id("plan");
-    let next_title = title
-        .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| format!("{} local copy", source_plan.title));
-
-    let card_id_map: HashMap<String, String> = source_plan
-        .steps
-        .iter()
-        .map(|card| (card.id.clone(), state::gen_id("card")))
-        .collect();
-
-    let next_steps = source_plan
-        .steps
-        .iter()
-        .map(|card| Card {
-            id: card_id_map
-                .get(&card.id)
-                .cloned()
-                .unwrap_or_else(|| state::gen_id("card")),
-            title: card.title.clone(),
-            description: card.description.clone(),
-            card_type: card.card_type.clone(),
-            project_id: card.project_id.clone(),
-            legacy_repo: String::new(),
-            run: Default::default(),
-            run_history: Vec::new(),
-            files: card.files.clone(),
-            dependencies: card
-                .dependencies
-                .iter()
-                .map(|dependency| {
-                    card_id_map
-                        .get(dependency)
-                        .cloned()
-                        .unwrap_or_else(|| dependency.clone())
-                })
-                .collect(),
-            dependency_notes: card
-                .dependency_notes
-                .iter()
-                .map(|(dependency, note)| {
-                    (
-                        card_id_map
-                            .get(dependency)
-                            .cloned()
-                            .unwrap_or_else(|| dependency.clone()),
-                        note.clone(),
-                    )
-                })
-                .collect(),
-            file_changes: card.file_changes.clone(),
-            order: card.order,
-        })
-        .collect();
-
-    let next_positions = source_positions
-        .map(|positions| {
-            positions
-                .iter()
-                .filter_map(|(card_id, position)| {
-                    card_id_map
-                        .get(card_id)
-                        .cloned()
-                        .map(|next_card_id| (next_card_id, position.clone()))
-                })
-                .collect::<HashMap<_, _>>()
-        })
-        .unwrap_or_default();
-
-    (
-        Plan {
-            id: next_plan_id,
-            title: next_title,
-            icon: source_plan.icon.clone(),
-            description: source_plan.description.clone(),
-            steps: next_steps,
-            created_at: state::now_millis(),
-            pinned: false,
-            project_id: source_plan.project_id.clone(),
-            created_by: None,
-        },
-        next_positions,
-    )
+fn ok() -> serde_json::Value {
+    serde_json::json!({ "ok": true })
 }
 
 #[tauri::command]
@@ -195,24 +56,17 @@ pub async fn add_feedback(
     owner_avatar_seed: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
-    let fb = Feedback {
-        id: state::gen_id("fb"),
-        card_id,
-        feedback_type,
-        text,
-        answer: None,
-        timestamp: state::now_millis(),
-        read: false,
-        owner_user_id: owner_user_id.unwrap_or_default(),
-        owner_username: owner_username.unwrap_or_default(),
-        owner_avatar_seed: owner_avatar_seed.unwrap_or_default(),
-        resolved: false,
-        sent_to_agent: false,
-        replies: Vec::new(),
-    };
-    let id = fb.id.clone();
-    s.feedbacks.push(fb);
-    state::save_state(&s);
+    let id = service::add_feedback(
+        &mut s,
+        NewFeedback {
+            card_id,
+            feedback_type,
+            text,
+            owner_user_id,
+            owner_username,
+            owner_avatar_seed,
+        },
+    );
     Ok(serde_json::json!({ "id": id }))
 }
 
@@ -225,19 +79,8 @@ pub async fn update_feedback(
     sent_to_agent: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
-    let feedback = s
-        .feedbacks
-        .iter_mut()
-        .find(|feedback| feedback.id == id)
-        .ok_or("Feedback not found")?;
-    if let Some(resolved) = resolved {
-        feedback.resolved = resolved;
-    }
-    if let Some(sent) = sent_to_agent {
-        feedback.sent_to_agent = sent;
-    }
-    state::save_state(&s);
-    Ok(serde_json::json!({ "ok": true }))
+    service::update_feedback(&mut s, &id, resolved, sent_to_agent)?;
+    Ok(ok())
 }
 
 /// The person's follow-up in a feedback thread.
@@ -247,18 +90,9 @@ pub async fn reply_feedback(
     id: String,
     text: String,
 ) -> Result<serde_json::Value, String> {
-    if text.trim().is_empty() {
-        return Err("Reply is empty".to_string());
-    }
     let mut s = st.write().await;
-    let feedback = s
-        .feedbacks
-        .iter_mut()
-        .find(|feedback| feedback.id == id)
-        .ok_or("Feedback not found")?;
-    feedback.add_user_reply(text);
-    state::save_state(&s);
-    Ok(serde_json::json!({ "ok": true }))
+    service::reply_feedback(&mut s, &id, text)?;
+    Ok(ok())
 }
 
 #[tauri::command]
@@ -267,9 +101,11 @@ pub async fn delete_feedback(
     id: String,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
-    s.feedbacks.retain(|feedback| feedback.id != id);
-    state::save_state(&s);
-    Ok(serde_json::json!({ "ok": true }))
+    // Deleting feedback that is already gone is not an error for the UI.
+    match service::delete_feedback(&mut s, &id) {
+        Ok(()) | Err(ServiceError::NotFound(_)) => Ok(ok()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 #[tauri::command]
@@ -283,103 +119,33 @@ pub async fn create_plan(
     actor_avatar_seed: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
-    let project_id = project_id.filter(|id| !id.is_empty());
-    if let Some(id) = &project_id {
-        if !s.projects.iter().any(|project| &project.id == id) {
-            return Err("Project not found".to_string());
-        }
-    }
-    let plan = Plan {
-        id: state::gen_id("plan"),
-        title,
-        icon,
-        description,
-        steps: Vec::new(),
-        created_at: state::now_millis(),
-        pinned: false,
-        project_id,
-        created_by: None,
-    };
-    let id = plan.id.clone();
-    s.plans.insert(0, plan.clone());
-    state::save_state(&s);
-    state::append_history_entry(
-        &plan,
-        s.positions.get(&id),
-        HistoryActor::Ui,
-        history_actor_id(actor_id),
-        history_actor_avatar_seed(actor_avatar_seed),
-        HistorySource::Rest,
-        None,
-        vec![HistoryChange {
-            kind: HistoryChangeKind::PlanCreated,
-            card_id: None,
-            title: Some(plan.title.clone()),
-            changed_fields: Vec::new(),
-            dependencies_added: Vec::new(),
-            dependencies_removed: Vec::new(),
-            files_added: Vec::new(),
-            files_removed: Vec::new(),
-            file_changes_updated: Vec::new(),
-            before: None,
-            after: None,
-        }],
-        Some("Created plan".to_string()),
-    );
+    let id = service::create_plan(
+        &mut s,
+        NewPlan {
+            title,
+            icon,
+            description,
+            project_id,
+        },
+        ui_history(None, actor_id, actor_avatar_seed, None),
+    )?;
     Ok(serde_json::json!({ "id": id }))
 }
 
 #[tauri::command]
 pub async fn import_plan(
     st: TauriState<'_, SharedState>,
-    mut plan: Plan,
+    plan: Plan,
     project_id: Option<String>,
     actor_id: Option<String>,
     actor_avatar_seed: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
-    state::adopt_foreign_plan(&mut s, &mut plan, project_id);
-    plan.id = state::gen_id("plan");
-    plan.created_at = state::now_millis();
-    let imported_ids: HashMap<String, String> = plan
-        .steps
-        .iter()
-        .map(|card| (card.id.clone(), state::gen_id("card")))
-        .collect();
-    for card in plan.steps.iter_mut() {
-        if let Some(new_id) = imported_ids.get(&card.id) {
-            card.id = new_id.clone();
-        }
-        card.dependencies = card
-            .dependencies
-            .iter()
-            .map(|dep| {
-                imported_ids
-                    .get(dep)
-                    .cloned()
-                    .unwrap_or_else(|| dep.clone())
-            })
-            .collect();
-        card.dependency_notes = std::mem::take(&mut card.dependency_notes)
-            .into_iter()
-            .map(|(id, note)| (imported_ids.get(&id).cloned().unwrap_or(id), note))
-            .collect();
-    }
-    let id = plan.id.clone();
-    let title = plan.title.clone();
-    s.plans.insert(0, plan.clone());
-    state::save_state(&s);
-    let changes = state::build_history_changes(None, &plan);
-    state::append_history_entry(
-        &plan,
-        s.positions.get(&id),
-        HistoryActor::Ui,
-        history_actor_id(actor_id),
-        history_actor_avatar_seed(actor_avatar_seed),
-        HistorySource::Rest,
-        None,
-        changes,
-        Some("Imported plan".to_string()),
+    let (id, title) = service::import_plan(
+        &mut s,
+        plan,
+        project_id,
+        ui_history(None, actor_id, actor_avatar_seed, None),
     );
     Ok(serde_json::json!({ "id": id, "title": title }))
 }
@@ -391,12 +157,8 @@ pub async fn save_positions(
     positions: HashMap<String, Position>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
-    if !s.plans.iter().any(|plan| plan.id == plan_id) {
-        return Err("Plan not found".to_string());
-    }
-    s.positions.insert(plan_id, positions);
-    state::save_state(&s);
-    Ok(serde_json::json!({ "ok": true }))
+    service::save_positions(&mut s, &plan_id, positions)?;
+    Ok(ok())
 }
 
 #[tauri::command]
@@ -405,16 +167,8 @@ pub async fn delete_plan(
     plan_id: String,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
-    let before = s.plans.len();
-    s.plans.retain(|plan| plan.id != plan_id);
-    if s.plans.len() == before {
-        return Err("Plan not found".to_string());
-    }
-    s.positions.remove(&plan_id);
-    state::prune_orphan_feedback(&mut s);
-    state::save_state(&s);
-    state::delete_history(&plan_id);
-    Ok(serde_json::json!({ "ok": true }))
+    service::delete_plan(&mut s, &plan_id)?;
+    Ok(ok())
 }
 
 #[tauri::command]
@@ -426,41 +180,13 @@ pub async fn fork_plan(
     actor_avatar_seed: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
-    let Some(source_plan) = s.plans.iter().find(|plan| plan.id == plan_id).cloned() else {
-        return Err("Plan not found".to_string());
-    };
-    let source_positions = s.positions.get(&plan_id).cloned();
-    let (forked_plan, forked_positions) =
-        fork_plan_snapshot(&source_plan, source_positions.as_ref(), title);
-    let forked_plan_id = forked_plan.id.clone();
-    let forked_plan_title = forked_plan.title.clone();
-    s.plans.insert(0, forked_plan.clone());
-    s.positions.insert(forked_plan_id.clone(), forked_positions);
-    state::save_state(&s);
-    state::append_history_entry(
-        &forked_plan,
-        s.positions.get(&forked_plan_id),
-        HistoryActor::Ui,
-        history_actor_id(actor_id),
-        history_actor_avatar_seed(actor_avatar_seed),
-        HistorySource::Rest,
-        None,
-        vec![HistoryChange {
-            kind: HistoryChangeKind::PlanCreated,
-            card_id: None,
-            title: Some(forked_plan_title.clone()),
-            changed_fields: Vec::new(),
-            dependencies_added: Vec::new(),
-            dependencies_removed: Vec::new(),
-            files_added: Vec::new(),
-            files_removed: Vec::new(),
-            file_changes_updated: Vec::new(),
-            before: None,
-            after: None,
-        }],
-        Some("Saved local copy".to_string()),
-    );
-    Ok(serde_json::json!({ "id": forked_plan_id, "title": forked_plan_title }))
+    let (id, title) = service::fork_plan(
+        &mut s,
+        &plan_id,
+        title,
+        ui_history(None, actor_id, actor_avatar_seed, None),
+    )?;
+    Ok(serde_json::json!({ "id": id, "title": title }))
 }
 
 #[tauri::command]
@@ -469,12 +195,7 @@ pub async fn toggle_pin(
     plan_id: String,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
-    let Some(plan) = s.plans.iter_mut().find(|plan| plan.id == plan_id) else {
-        return Err("Plan not found".to_string());
-    };
-    plan.pinned = !plan.pinned;
-    let pinned = plan.pinned;
-    state::save_state(&s);
+    let pinned = service::toggle_pin(&mut s, &plan_id)?;
     Ok(serde_json::json!({ "ok": true, "pinned": pinned }))
 }
 
@@ -486,23 +207,7 @@ pub async fn fetch_history(
 ) -> Result<serde_json::Value, String> {
     // History files are written under the state lock; read under it too.
     let _guard = st.read().await;
-    let query = query.unwrap_or_default();
-    let history = state::load_history(&plan_id);
-    let total = history.entries.len();
-    let offset = query.offset.unwrap_or(0).min(total);
-    let limit = query.limit.unwrap_or(20).clamp(1, 100);
-    let end = total.saturating_sub(offset);
-    let start = end.saturating_sub(limit);
-    let entries = history.entries[start..end].to_vec();
-    Ok(serde_json::json!({
-        "planId": history.plan_id,
-        "entries": entries,
-        "total": total,
-        "offset": offset,
-        "limit": limit,
-        "hasMore": start > 0,
-        "hasPrevious": offset > 0,
-    }))
+    Ok(service::history_page(&plan_id, &query.unwrap_or_default()))
 }
 
 #[tauri::command]
@@ -511,8 +216,8 @@ pub async fn clear_history(
     plan_id: String,
 ) -> Result<serde_json::Value, String> {
     let _guard = st.write().await;
-    state::delete_history(&plan_id);
-    Ok(serde_json::json!({ "ok": true }))
+    service::clear_history(&plan_id);
+    Ok(ok())
 }
 
 #[tauri::command]
@@ -526,56 +231,8 @@ pub async fn add_card(
     tx_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
-    let projects = s.projects.clone();
-    let Some(plan) = s.plans.iter_mut().find(|plan| plan.id == plan_id) else {
-        return Err("Plan not found".to_string());
-    };
-    let before_plan = plan.clone();
-    let card_project =
-        state::card_project_choice(&projects, plan.project_id.as_deref(), card.project_id)?;
-    let card_type = match card.card_type.as_str() {
-        "research" => CardType::Research,
-        "planning" => CardType::Planning,
-        "create" => CardType::Create,
-        "test" => CardType::Test,
-        _ => CardType::Edit,
-    };
-    let next_order = plan.steps.len() as u32;
-    let new_card = Card {
-        id: card.id.unwrap_or_else(|| state::gen_id("card")),
-        title: card.title,
-        description: card.description,
-        card_type,
-        project_id: card_project,
-        legacy_repo: String::new(),
-        run: Default::default(),
-        run_history: Vec::new(),
-        files: card.files,
-        dependencies: card.dependencies,
-        dependency_notes: card.dependency_notes,
-        file_changes: card.file_changes.unwrap_or_default(),
-        order: card.order.unwrap_or(next_order),
-    };
-    if plan.steps.iter().any(|existing| existing.id == new_card.id) {
-        return Err("Card already exists".to_string());
-    }
-    let id = new_card.id.clone();
-    plan.steps.push(new_card);
-    let after_plan = plan.clone();
-    let snapshot_positions = s.positions.get(&plan_id).cloned();
-    state::save_state(&s);
-    let changes = state::build_history_changes(Some(&before_plan), &after_plan);
-    state::append_history_entry(
-        &after_plan,
-        snapshot_positions.as_ref(),
-        HistoryActor::Ui,
-        history_actor_id(actor_id),
-        history_actor_avatar_seed(actor_avatar_seed),
-        history_source_from_value(source),
-        history_tx_id(tx_id),
-        changes,
-        None,
-    );
+    let meta = ui_history(source, actor_id, actor_avatar_seed, tx_id);
+    let id = service::add_card(&mut s, &plan_id, card, meta)?;
     Ok(serde_json::json!({ "id": id }))
 }
 
@@ -591,64 +248,9 @@ pub async fn update_card(
     tx_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
-    let projects = s.projects.clone();
-    let Some(plan) = s.plans.iter_mut().find(|plan| plan.id == plan_id) else {
-        return Err("Plan not found".to_string());
-    };
-    let before_plan = plan.clone();
-    let plan_project_id = plan.project_id.clone();
-    let Some(card) = plan.steps.iter_mut().find(|card| card.id == card_id) else {
-        return Err("Card not found".to_string());
-    };
-    if let Some(value) = updates.title {
-        card.title = value;
-    }
-    if let Some(value) = updates.description {
-        card.description = value;
-    }
-    if let Some(value) = updates.card_type {
-        card.card_type = match value.as_str() {
-            "research" => CardType::Research,
-            "planning" => CardType::Planning,
-            "create" => CardType::Create,
-            "test" => CardType::Test,
-            _ => CardType::Edit,
-        };
-    }
-    if let Some(value) = updates.project_id {
-        card.project_id =
-            state::card_project_choice(&projects, plan_project_id.as_deref(), Some(value))?;
-    }
-    if let Some(value) = updates.files {
-        card.files = value;
-    }
-    if let Some(value) = updates.dependencies {
-        card.dependencies = value;
-    }
-    if let Some(value) = updates.dependency_notes {
-        card.dependency_notes = value;
-    }
-    card.prune_dependency_notes();
-    if let Some(value) = updates.file_changes {
-        card.file_changes = value;
-    }
-
-    let after_plan = plan.clone();
-    let snapshot_positions = s.positions.get(&plan_id).cloned();
-    state::save_state(&s);
-    let changes = state::build_history_changes(Some(&before_plan), &after_plan);
-    state::append_history_entry(
-        &after_plan,
-        snapshot_positions.as_ref(),
-        HistoryActor::Ui,
-        history_actor_id(actor_id),
-        history_actor_avatar_seed(actor_avatar_seed),
-        history_source_from_value(source),
-        history_tx_id(tx_id),
-        changes,
-        None,
-    );
-    Ok(serde_json::json!({ "ok": true }))
+    let meta = ui_history(source, actor_id, actor_avatar_seed, tx_id);
+    service::update_card(&mut s, &plan_id, &card_id, updates, meta)?;
+    Ok(ok())
 }
 
 #[tauri::command]
@@ -662,55 +264,9 @@ pub async fn delete_card(
     tx_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let mut s = st.write().await;
-    let Some(plan_index) = s.plans.iter().position(|plan| plan.id == plan_id) else {
-        return Err("Plan not found".to_string());
-    };
-    let before_plan = s.plans[plan_index].clone();
-    let removed_title = before_plan
-        .steps
-        .iter()
-        .find(|card| card.id == card_id)
-        .map(|card| card.title.clone())
-        .unwrap_or_else(|| "Untitled".to_string());
-
-    let removed = {
-        let plan = &mut s.plans[plan_index];
-        let before = plan.steps.len();
-        plan.steps.retain(|card| card.id != card_id);
-        if plan.steps.len() == before {
-            false
-        } else {
-            for card in plan.steps.iter_mut() {
-                card.dependencies.retain(|dep| dep != &card_id);
-            }
-            true
-        }
-    };
-
-    if !removed {
-        return Err("Card not found".to_string());
-    }
-
-    if let Some(plan_positions) = s.positions.get_mut(&plan_id) {
-        plan_positions.remove(&card_id);
-    }
-    s.feedbacks.retain(|feedback| feedback.card_id != card_id);
-    let after_plan = s.plans[plan_index].clone();
-    let snapshot_positions = s.positions.get(&plan_id).cloned();
-    state::save_state(&s);
-    let changes = state::build_history_changes(Some(&before_plan), &after_plan);
-    state::append_history_entry(
-        &after_plan,
-        snapshot_positions.as_ref(),
-        HistoryActor::Ui,
-        history_actor_id(actor_id),
-        history_actor_avatar_seed(actor_avatar_seed),
-        history_source_from_value(source),
-        history_tx_id(tx_id),
-        changes,
-        Some(format!("Removed card: {removed_title}")),
-    );
-    Ok(serde_json::json!({ "ok": true }))
+    let meta = ui_history(source, actor_id, actor_avatar_seed, tx_id);
+    service::delete_card(&mut s, &plan_id, &card_id, meta)?;
+    Ok(ok())
 }
 
 #[tauri::command]
@@ -783,17 +339,11 @@ pub async fn apply_peer_snapshot(
     if record_history.unwrap_or(true) {
         let changes = state::build_history_changes(before_plan.as_ref(), &plan);
         state::save_state(&s);
-        state::append_history_entry(
-            &plan,
-            s.positions.get(&plan.id),
-            HistoryActor::Collab,
-            history_actor_id(actor_id),
-            history_actor_avatar_seed(actor_avatar_seed),
-            HistorySource::Rest,
-            None,
-            changes,
-            None,
-        );
+        let meta = HistoryMeta {
+            actor: HistoryActor::Collab,
+            ..ui_history(None, actor_id, actor_avatar_seed, None)
+        };
+        service::record_history(&plan, s.positions.get(&plan.id), meta, changes, None);
     } else {
         state::save_state(&s);
     }
