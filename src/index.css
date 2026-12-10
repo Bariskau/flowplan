@@ -868,3 +868,17 @@ button.fp-card-file:hover {
   outline: 2px solid #0a84ff;
   outline-offset: 1px;
 }
+
+/* Card references in an agent chat: a chip drawn over the plain text. */
+.fp-ref-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+.fp-ref-chip {
+  position: absolute;
+  border-radius: 4px;
+  background: rgba(255, 77, 148, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(255, 77, 148, 0.55);
+}

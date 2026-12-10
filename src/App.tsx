@@ -11,6 +11,7 @@ import type {
   ConnectPlanDraft,
   Project,
   ProjectHealth,
+  CliTool,
 } from "./types";
 import * as api from "./lib/api";
 import { X } from "@phosphor-icons/react";
@@ -41,7 +42,7 @@ import AvatarGroup from "./components/AvatarGroup";
 import CollabCursorLayer from "./components/CollabCursorLayer";
 import Button from "./components/ui/Button";
 import ConfirmDialog from "./components/ui/ConfirmDialog";
-import TerminalPanel from "./components/TerminalPanel";
+import TerminalPanel, { TOOL_LABEL } from "./components/TerminalPanel";
 import { OVERLAY_TITLEBAR } from "./lib/platform";
 import { Sheet } from "./components/ui/Sheet";
 import { SidebarSimple } from "@phosphor-icons/react";
@@ -350,6 +351,8 @@ export default function App() {
   const [codeViewer, setCodeViewer] = useState<{ path: string; change: FileChange; cardId: string } | null>(null);
   const [histOpen, setHistOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const terminalOpenRef = useRef(terminalOpen);
+  terminalOpenRef.current = terminalOpen;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("flowplan.sidebar.collapsed") === "1");
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const saved = Number(localStorage.getItem("flowplan.sidebar.width"));
@@ -1480,6 +1483,10 @@ export default function App() {
   );
 
   const selectCard = useCallback((id: string | null) => {
+    // While an agent chat is open, a clicked card goes into it as a reference.
+    const chat = id && terminalOpenRef.current ? terminals.chatTarget : null;
+    const card = chat && id ? plansRef.current.find((candidate) => candidate.id === activePlanIdRef.current)?.steps.find((step) => step.id === id) : null;
+    if (chat && card && terminals.addCardReference(chat.info.id, card)) return;
     setSelectedCardId(id);
     setHistOpen(false);
     setSelectedHistoryEntryId(null);
@@ -1755,6 +1762,20 @@ export default function App() {
     openTerminal: () => setTerminalOpen(true),
     refresh: () => pollNowRef.current(),
   });
+  // An empty chat with an agent about one plan; cards clicked while it is
+  // open are pasted into it as references.
+  const openPlanChat = useCallback(
+    async (planId: string, tool: CliTool) => {
+      setTerminalOpen(true);
+      try {
+        await terminals.spawn({ tool, planId });
+      } catch (error) {
+        showToast(`Could not start ${TOOL_LABEL[tool]}`, error instanceof Error ? error.message : String(error), true);
+      }
+    },
+    [showToast],
+  );
+
   const handleRunCard = useCallback(
     (cardId: string) => {
       const planId = activePlanIdRef.current;
@@ -2548,6 +2569,13 @@ export default function App() {
                       planRun.start(plan.id, tool);
                     },
                     onStop: planRun.stop,
+                    onOpenChat: (tool) => {
+                      if (!plan.projectId || projectHealth[plan.projectId]?.exists === false) {
+                        showToast("Choose a project folder first", "The agent needs the folder this plan works in. Pick it from the folder button.", true);
+                        return;
+                      }
+                      void openPlanChat(plan.id, tool);
+                    },
                   }
                 : undefined
             }
@@ -2761,6 +2789,7 @@ export default function App() {
                 open={terminalOpen}
                 onClose={() => setTerminalOpen(false)}
                 project={projects.find((candidate) => candidate.id === plan?.projectId) ?? null}
+                planId={plan?.id ?? null}
                 onShowCard={(planId, cardId) => {
                   setActivePlanId(planId);
                   setSelectedCardId(cardId);

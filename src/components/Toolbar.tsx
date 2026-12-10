@@ -19,7 +19,7 @@ import {
   Stop,
 } from "@phosphor-icons/react";
 import type { CliTool, Plan, Project, ProjectHealth } from "../types";
-import DropdownMenu, { DropdownItem, DropdownSeparator } from "./ui/DropdownMenu";
+import DropdownMenu, { DropdownItem, DropdownLabel, DropdownSeparator } from "./ui/DropdownMenu";
 import { toolIcon } from "./TerminalPanel";
 
 interface ToolbarProps {
@@ -35,6 +35,8 @@ interface ToolbarProps {
     total: number;
     onStart: (tool: CliTool) => void;
     onStop: () => void;
+    /** Opens an empty agent chat about this plan. */
+    onOpenChat: (tool: CliTool) => void;
   };
   terminalOpen?: boolean;
   onExportSvg: () => void;
@@ -229,9 +231,15 @@ function Toolbar({
               </button>
             }
           >
+            <DropdownLabel>Execute the plan</DropdownLabel>
             <DropdownItem icon={toolIcon("claude", 14)} label="Run with Claude Code" onClick={() => planRun.onStart("claude")} />
             <DropdownItem icon={toolIcon("codex", 14)} label="Run with Codex" onClick={() => planRun.onStart("codex")} />
             <DropdownItem icon={toolIcon("agy", 14)} label="Run with Antigravity" onClick={() => planRun.onStart("agy")} />
+            <DropdownSeparator />
+            <DropdownLabel>Open a chat</DropdownLabel>
+            <DropdownItem icon={toolIcon("claude", 14)} label="Chat with Claude Code" description="Click cards to add them" onClick={() => planRun.onOpenChat("claude")} />
+            <DropdownItem icon={toolIcon("codex", 14)} label="Chat with Codex" onClick={() => planRun.onOpenChat("codex")} />
+            <DropdownItem icon={toolIcon("agy", 14)} label="Chat with Antigravity" onClick={() => planRun.onOpenChat("agy")} />
           </DropdownMenu>
         ))}
 

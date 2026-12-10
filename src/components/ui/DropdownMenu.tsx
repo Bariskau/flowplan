@@ -95,3 +95,8 @@ export function DropdownItem({ onClick, icon, label, danger, description, checke
 export function DropdownSeparator() {
   return <div role="separator" className="mx-2 my-1 h-px bg-white/[0.08]" />;
 }
+
+/** A small heading over a group of items. */
+export function DropdownLabel({ children }: { children: ReactNode }) {
+  return <div className="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold text-white/40">{children}</div>;
+}

@@ -16,6 +16,7 @@ use crate::state::{AppState, Card, CliTool, Plan, RunStatus};
 
 pub const MCP_URL: &str = "http://127.0.0.1:3100/mcp";
 pub const EXECUTE_GUIDE: &str = include_str!("../resources/prompts/execute.md");
+pub const CHAT_GUIDE: &str = include_str!("../resources/prompts/chat.md");
 const TOKEN_ENV: &str = "FLOWPLAN_SESSION_TOKEN";
 
 /// What a terminal session runs.
@@ -345,10 +346,22 @@ pub struct Launch {
     pub temp_dir: Option<PathBuf>,
 }
 
+/// How an agent session is connected to FlowPlan: a card run (a session
+/// token, the execute guide and the card brief as its first message) or a
+/// plan chat (the chat guide and no first message: the user starts it).
 pub struct CardRunRequest<'a> {
-    pub token: &'a str,
-    pub message: &'a str,
+    pub token: Option<&'a str>,
+    pub message: Option<&'a str>,
+    pub guide: &'a str,
     pub session_dir: PathBuf,
+}
+
+/// The chat guide with the plan it is about.
+pub fn chat_guide(plan: &Plan, cwd: &str) -> String {
+    format!(
+        "{CHAT_GUIDE}\n## This conversation\n\nPlan: {} (plan_id: {})\nProject folder: {}\n",
+        plan.title, plan.id, cwd
+    )
 }
 
 pub fn build_launch(tool: SessionTool, run: Option<CardRunRequest>) -> Result<Launch, String> {
@@ -386,22 +399,23 @@ fn build_launch_inner(tool: SessionTool, run: Option<CardRunRequest>) -> Result<
 
     match tool {
         SessionTool::Claude => {
-            let mcp = serde_json::json!({
-                "mcpServers": { "flowplan": {
-                    "type": "http",
-                    "url": MCP_URL,
-                    "headers": { "Authorization": format!("Bearer {}", run.token) }
-                }}
-            });
+            let mut server = serde_json::json!({ "type": "http", "url": MCP_URL });
+            if let Some(token) = run.token {
+                server["headers"] = serde_json::json!({ "Authorization": format!("Bearer {token}") });
+            }
+            let mcp = serde_json::json!({ "mcpServers": { "flowplan": server } });
+            let mut args = vec![
+                "--mcp-config".into(),
+                mcp.to_string(),
+                "--append-system-prompt".into(),
+                run.guide.into(),
+            ];
+            if let Some(message) = run.message {
+                args.push(message.into());
+            }
             Ok(Launch {
                 program,
-                args: vec![
-                    "--mcp-config".into(),
-                    mcp.to_string(),
-                    "--append-system-prompt".into(),
-                    EXECUTE_GUIDE.into(),
-                    run.message.into(),
-                ],
+                args,
                 env: Vec::new(),
                 temp_dir: None,
             })
@@ -413,27 +427,33 @@ fn build_launch_inner(tool: SessionTool, run: Option<CardRunRequest>) -> Result<
             let mut args = vec![
                 "-c".into(),
                 format!("mcp_servers.flowplan.url={}", toml_str(MCP_URL)),
-                "-c".into(),
-                format!(
-                    "mcp_servers.flowplan.bearer_token_env_var={}",
-                    toml_str(TOKEN_ENV)
-                ),
             ];
-            let message = if codex_has_own_instructions() {
-                format!("{EXECUTE_GUIDE}\n\n---\n\n{}", run.message)
-            } else {
+            let mut env = Vec::new();
+            if let Some(token) = run.token {
                 args.push("-c".into());
                 args.push(format!(
-                    "developer_instructions={}",
-                    toml_str(EXECUTE_GUIDE)
+                    "mcp_servers.flowplan.bearer_token_env_var={}",
+                    toml_str(TOKEN_ENV)
                 ));
-                run.message.to_string()
-            };
-            args.push(message);
+                env.push((TOKEN_ENV.into(), token.into()));
+            }
+            if codex_has_own_instructions() {
+                // The user's own instructions win; the guide rides on the
+                // first message, or on the MCP server's instructions in a chat.
+                if let Some(message) = run.message {
+                    args.push(format!("{}\n\n---\n\n{message}", run.guide));
+                }
+            } else {
+                args.push("-c".into());
+                args.push(format!("developer_instructions={}", toml_str(run.guide)));
+                if let Some(message) = run.message {
+                    args.push(message.into());
+                }
+            }
             Ok(Launch {
                 program,
                 args,
-                env: vec![(TOKEN_ENV.into(), run.token.into())],
+                env,
                 temp_dir: None,
             })
         }
@@ -442,19 +462,21 @@ fn build_launch_inner(tool: SessionTool, run: Option<CardRunRequest>) -> Result<
             // guide comes from an AGENTS.md in a session folder added to the
             // workspace; status tools use its own `flowplan` MCP entry.
             std::fs::create_dir_all(&run.session_dir).map_err(|error| error.to_string())?;
-            std::fs::write(run.session_dir.join("AGENTS.md"), EXECUTE_GUIDE)
+            std::fs::write(run.session_dir.join("AGENTS.md"), run.guide)
                 .map_err(|error| error.to_string())?;
+            let mut args = vec![
+                "--add-dir".into(),
+                run.session_dir.to_string_lossy().to_string(),
+            ];
+            if let Some(message) = run.message {
+                args.push("-i".into());
+                args.push(format!(
+                    "{message}\nThis session has no FlowPlan session token: pass plan_id and card_id to start_card and complete_card."
+                ));
+            }
             Ok(Launch {
                 program,
-                args: vec![
-                    "--add-dir".into(),
-                    run.session_dir.to_string_lossy().to_string(),
-                    "-i".into(),
-                    format!(
-                        "{}\nThis session has no FlowPlan session token: pass plan_id and card_id to start_card and complete_card.",
-                        run.message
-                    ),
-                ],
+                args,
                 env: Vec::new(),
                 temp_dir: Some(run.session_dir),
             })

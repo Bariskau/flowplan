@@ -12,14 +12,13 @@
   </defs>
   <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
   <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#glow)"/>
-  <g fill="none" stroke="#fff" stroke-width="66" stroke-linecap="round" stroke-linejoin="round" transform="translate(8 -14)">
-    <path d="M300 330 V600 M300 330 H448 M300 462 H418"/>
-    <path d="M548 600 V330 H632 A78 78 0 0 1 632 486 H548"/>
-  </g>
-  <g fill="#fff" transform="translate(8 -14)">
-    <circle cx="300" cy="732" r="34"/>
-  </g>
-  <g fill="none" stroke="#fff" stroke-width="40" stroke-linecap="round" stroke-linejoin="round" transform="translate(8 -14)">
-    <path d="M300 732 H690 M636 682 L692 732 L636 782"/>
+  <rect x="232" y="232" width="560" height="560" rx="72" fill="#0d0d10"/>
+  <g transform="translate(512 512) scale(0.82) translate(-505 -532)">
+    <g fill="none" stroke="#fff" stroke-width="66" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M300 330 V600 M300 330 H448 M300 462 H418"/>
+      <path d="M548 600 V330 H632 A78 78 0 0 1 632 486 H548"/>
+    </g>
+    <circle cx="300" cy="732" r="34" fill="#fff"/>
+    <path d="M300 732 H690 M636 682 L692 732 L636 782" fill="none" stroke="#fff" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>

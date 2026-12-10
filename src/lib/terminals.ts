@@ -9,6 +9,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { listen } from "@tauri-apps/api/event";
 import * as api from "./api";
+import { attachChips, cardReference, eraseLength, pasteData } from "./cardRefs";
 import type { RunStatus, SessionTool, TerminalSessionInfo } from "../types";
 
 export interface TerminalEntry {
@@ -18,6 +19,9 @@ export interface TerminalEntry {
   element: HTMLDivElement;
   /** Bytes arrived while the tab was not visible. */
   unread: boolean;
+  /** Card references pasted into this session. */
+  references: Set<string>;
+  chips: { redraw: () => void; dispose: () => void };
 }
 
 type Listener = () => void;
@@ -111,17 +115,38 @@ class TerminalStore {
     this.emit();
   }
 
+  /** The session a clicked card goes to: the active one, while an agent runs in it. */
+  get chatTarget(): TerminalEntry | null {
+    const entry = this.activeId ? this.entries.get(this.activeId) : null;
+    return entry && entry.info.tool !== "shell" && entry.info.exitCode == null ? entry : null;
+  }
+
+  /** Pastes a card reference into a session's input, without sending it. */
+  addCardReference(id: string, card: { id: string; title: string }) {
+    const entry = this.entries.get(id);
+    if (!entry || entry.info.exitCode != null) return false;
+    const reference = cardReference(card);
+    entry.references.add(reference);
+    api.ptyWrite(id, pasteData(entry.term, ` ${reference} `)).catch(() => {});
+    entry.chips.redraw();
+    entry.term.focus();
+    return true;
+  }
+
   findByCard(cardId: string) {
     return this.list().find((entry) => entry.info.cardId === cardId && entry.info.exitCode == null) ?? null;
   }
 
   private createEntry(info: TerminalSessionInfo, term: Terminal, fit: FitAddon, element: HTMLDivElement) {
-    const entry: TerminalEntry = { info, term, fit, element, unread: false };
+    const references = new Set<string>();
+    const entry: TerminalEntry = { info, term, fit, element, unread: false, references, chips: attachChips(term, element, references) };
     this.entries.set(info.id, entry);
     if (!this.order.includes(info.id)) this.order.push(info.id);
     term.onData((data) => {
       if (entry.info.exitCode != null) return;
-      api.ptyWrite(entry.info.id, data).catch(() => {});
+      // Backspace right after a card reference erases it whole.
+      const out = data === "\x7f" ? "\x7f".repeat(eraseLength(term, references)) : data;
+      api.ptyWrite(entry.info.id, out).catch(() => {});
     });
     term.onResize(({ cols, rows }) => {
       if (entry.info.exitCode != null) return;
@@ -218,6 +243,7 @@ class TerminalStore {
     if (!entry) return;
     if (entry.info.exitCode == null) throw new Error("Stop the process before closing its tab.");
     await api.ptyClose(id).catch(() => {});
+    entry.chips.dispose();
     entry.term.dispose();
     entry.element.remove();
     this.entries.delete(id);

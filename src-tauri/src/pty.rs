@@ -157,9 +157,21 @@ pub async fn pty_spawn(
         }
         _ => None,
     };
+    // A plan chat: an agent session about one plan, started empty.
+    let chat_plan = match (&plan_id, &card_id) {
+        (Some(plan_id), None) if tool != SessionTool::Shell => Some(
+            s.plans
+                .iter()
+                .find(|plan| &plan.id == plan_id)
+                .ok_or("Plan not found")?
+                .clone(),
+        ),
+        _ => None,
+    };
     let project_id = card_target
         .as_ref()
         .map(|(_, _, project)| project.clone())
+        .or_else(|| chat_plan.as_ref().map(|plan| project_id.clone().or(plan.project_id.clone())))
         .unwrap_or(project_id);
     // A plain terminal without a project opens in the home folder; an agent
     // always needs one.
@@ -178,12 +190,20 @@ pub async fn pty_spawn(
     let message = card_target
         .as_ref()
         .map(|(plan, card, _)| agents::first_message(s, plan, card, &cwd));
+    let chat_guide = chat_plan.as_ref().map(|plan| agents::chat_guide(plan, &cwd));
     let launch = agents::build_launch(
         tool,
-        match (&token, &message) {
-            (Some(token), Some(message)) => Some(CardRunRequest {
-                token,
-                message,
+        match (&token, &message, &chat_guide) {
+            (Some(token), Some(message), _) => Some(CardRunRequest {
+                token: Some(token),
+                message: Some(message),
+                guide: agents::EXECUTE_GUIDE,
+                session_dir: sessions_dir().join(&session_id),
+            }),
+            (_, _, Some(guide)) => Some(CardRunRequest {
+                token: None,
+                message: None,
+                guide,
                 session_dir: sessions_dir().join(&session_id),
             }),
             _ => None,
@@ -227,9 +247,10 @@ pub async fn pty_spawn(
         .take_writer()
         .map_err(|error| error.to_string())?;
 
-    let title = match &card_target {
-        Some((_, card, _)) => card.title.clone(),
-        None => Path::new(&cwd)
+    let title = match (&card_target, &chat_plan) {
+        (Some((_, card, _)), _) => card.title.clone(),
+        (None, Some(plan)) => plan.title.clone(),
+        (None, None) => Path::new(&cwd)
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| cwd.clone()),
@@ -240,7 +261,10 @@ pub async fn pty_spawn(
         title,
         cwd: cwd.clone(),
         project_id: project_id.clone(),
-        plan_id: card_target.as_ref().map(|(plan, _, _)| plan.id.clone()),
+        plan_id: card_target
+            .as_ref()
+            .map(|(plan, _, _)| plan.id.clone())
+            .or_else(|| chat_plan.as_ref().map(|plan| plan.id.clone())),
         card_id: card_target.as_ref().map(|(_, card, _)| card.id.clone()),
         started_at: state::now_millis(),
         exit_code: None,

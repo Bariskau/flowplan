@@ -71,6 +71,8 @@ interface TerminalPanelProps {
   onResize: (width: number) => void;
   /** Project for new sessions started from the + menu. */
   project: Project | null;
+  /** The open plan: agents started from + chat about it. */
+  planId?: string | null;
   /** The card a session runs, when it runs one. */
   findCard: (planId: string, cardId: string) => Card | undefined;
   onShowCard: (planId: string, cardId: string) => void;
@@ -81,7 +83,7 @@ interface TerminalPanelProps {
  * The agent panel, floating on the right: which run this is and how it is
  * going on top (with Stop), and the agent's own conversation below it.
  */
-export default function TerminalPanel({ open, onClose, width, onResize, project, findCard, onShowCard, onError }: TerminalPanelProps) {
+export default function TerminalPanel({ open, onClose, width, onResize, project, planId, findCard, onShowCard, onError }: TerminalPanelProps) {
   const { list, activeId } = useTerminals();
   const active = list.find((entry) => entry.info.id === activeId) ?? list[list.length - 1] ?? null;
   const hostRef = useRef<HTMLDivElement>(null);
@@ -157,7 +159,7 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
       return;
     }
     try {
-      await terminals.spawn({ tool, projectId: project.id });
+      await terminals.spawn({ tool, projectId: project.id, planId: tool === "shell" ? null : planId ?? null });
     } catch (error) {
       onError(`Could not start ${TOOL_LABEL[tool]}`, error instanceof Error ? error.message : String(error));
     }
@@ -259,13 +261,23 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
           })}
           <DropdownMenu
             trigger={
-              <button type="button" className="fp-icon-btn !w-auto gap-1 px-2.5 text-[12px] font-medium" aria-label="New session" title="New session">
-                <Plus size={14} weight="bold" />
-                {list.length === 0 && <span>New session</span>}
-              </button>
+              list.length === 0 ? (
+                <button
+                  type="button"
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border-none bg-white/[0.08] pl-2.5 pr-3.5 text-[12.5px] font-medium text-white/85 transition-colors hover:bg-white/[0.13]"
+                  title="New chat"
+                >
+                  <Plus size={13} weight="bold" />
+                  New chat
+                </button>
+              ) : (
+                <button type="button" className="fp-icon-btn shrink-0" aria-label="New chat" title="New chat">
+                  <Plus size={14} weight="bold" />
+                </button>
+              )
             }
           >
-            <DropdownItem onClick={() => void startSession("claude")} icon={toolIcon("claude", 14)} label="Claude Code" />
+            <DropdownItem onClick={() => void startSession("claude")} icon={toolIcon("claude", 14)} label="Claude Code" description={planId ? "Chat about this plan" : undefined} />
             <DropdownItem onClick={() => void startSession("codex")} icon={toolIcon("codex", 14)} label="Codex" />
             <DropdownItem onClick={() => void startSession("agy")} icon={toolIcon("agy", 14)} label="Antigravity" />
             <DropdownItem
@@ -348,8 +360,8 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
             </div>
             <div className="mt-1 text-[13px] font-semibold text-white/85">No agent running</div>
             <div className="max-w-[300px] text-[12px] leading-relaxed text-white/45">
-              Press Run on a card to start an agent with its brief, or start a session
-              {project ? ` in ${project.name}` : ""} with +.
+              Run a card or the plan, or open a chat with +. While a chat is open, click a card
+              on the canvas to add it to your message.
             </div>
             <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-white/30">
               <CaretRight size={10} /> ⌘J shows and hides this panel
