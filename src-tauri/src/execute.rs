@@ -197,7 +197,12 @@ pub async fn set_card_status(
     {
         return Err("This card is still running. Stop its terminal first.".to_string());
     }
+    if status == RunStatus::Stopped {
+        return Err("Stop a run from its terminal.".to_string());
+    }
     card.run = if status == RunStatus::Pending {
+        // Reset: the run it had stays in the card's history.
+        card.archive_run();
         CardRun::default()
     } else {
         CardRun {

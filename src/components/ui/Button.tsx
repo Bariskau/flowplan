@@ -13,19 +13,21 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 // Plain, solid buttons in the macOS manner: one blue main action, neutral
 // secondary ones. Glass stays on the kit's own controls.
+// Stitch's buttons: pills of glass grey; the one main action is the light
+// "inverse" fill. Hover lifts a grey one tone.
 const variantClasses: Record<Variant, string> = {
-  secondary: "bg-white/[0.08] text-white/85 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] hover:bg-white/[0.12] hover:text-white active:bg-white/[0.16]",
-  accent: "bg-[#0a84ff] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_1px_2px_rgba(0,0,0,0.3)] hover:bg-[#1a8dff] active:bg-[#0071e3]",
-  success: "bg-[#30d158]/15 text-[#5fe08a] hover:bg-[#30d158]/22 active:bg-[#30d158]/28",
-  info: "bg-[#0a84ff]/15 text-[#6cb4ff] hover:bg-[#0a84ff]/22 active:bg-[#0a84ff]/28",
+  secondary: "bg-[rgba(39,41,42,0.9)] text-[#f1f3f4] shadow-[inset_0_0_0_1px_rgba(218,220,224,0.08)] hover:bg-[rgba(66,69,71,0.85)] active:bg-[rgba(95,99,104,0.85)]",
+  accent: "bg-[#f1f3f4] text-[#202124] hover:bg-[#dadce0] active:bg-[#bdc1c6]",
+  success: "bg-[#0bd972]/14 text-[#5fe7a2] hover:bg-[#0bd972]/22 active:bg-[#0bd972]/28",
+  info: "bg-[#5e9bff]/15 text-[#9cc2ff] hover:bg-[#5e9bff]/22 active:bg-[#5e9bff]/28",
   warning: "bg-[#ffd60a]/12 text-[#ffd60a] hover:bg-[#ffd60a]/18 active:bg-[#ffd60a]/24",
-  danger: "bg-[#ff453a] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_1px_2px_rgba(0,0,0,0.3)] hover:bg-[#ff5a50] active:bg-[#e63b31]",
-  ghost: "bg-transparent text-white/70 hover:bg-white/[0.08] hover:text-white active:bg-white/[0.12]",
+  danger: "bg-[#e63008] text-white hover:bg-[#f2461f] active:bg-[#c92a06]",
+  ghost: "bg-transparent text-[#f1f3f4] hover:bg-[rgba(218,220,224,0.08)] active:bg-[rgba(218,220,224,0.15)]",
 };
 
 const sizeClasses: Record<Size, string> = {
-  sm: "h-7 px-3 text-[12px] gap-1.5 rounded-full",
-  md: "h-8 px-4 text-[13px] gap-1.5 rounded-full",
+  sm: "h-7 px-3 text-[12.5px] gap-1.5 rounded-full",
+  md: "h-8 px-3.5 text-[13.5px] gap-2 rounded-full",
   lg: "h-10 px-5 text-[14px] gap-2 rounded-full",
 };
 
@@ -40,7 +42,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         disabled={disabled || loading}
         className={`
           inline-flex items-center justify-center font-medium
-          transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a84ff]
+          transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#f1f3f4]
           cursor-pointer select-none
           disabled:opacity-35 disabled:cursor-not-allowed disabled:pointer-events-none
           ${variantClasses[variant]}

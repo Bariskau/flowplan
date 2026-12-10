@@ -33,7 +33,8 @@ type Listener = () => void;
 // Ghostty's palette on the panel's own background, with FlowPlan's violet
 // and pink in place of yellow and magenta.
 const THEME = {
-  background: "#1f2025",
+  // See-through: the agent panel's glass shows behind the text.
+  background: "rgba(0, 0, 0, 0)",
   foreground: "#ececf1",
   cursor: "#ff4d94",
   cursorAccent: "#1f2025",
@@ -269,6 +270,7 @@ class TerminalStore {
       lineHeight: 1.15,
       cursorBlink: true,
       allowProposedApi: true,
+      allowTransparency: true,
       scrollback: 5000,
       theme: THEME,
     });

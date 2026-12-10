@@ -73,7 +73,8 @@ fn post(body: &str, session: Option<&str>) -> std::io::Result<Reply> {
             if reader.read_line(&mut size_line)? == 0 {
                 break;
             }
-            let size = usize::from_str_radix(size_line.trim().split(';').next().unwrap_or("0"), 16).unwrap_or(0);
+            let size = usize::from_str_radix(size_line.trim().split(';').next().unwrap_or("0"), 16)
+                .unwrap_or(0);
             if size == 0 {
                 break;
             }
@@ -116,7 +117,9 @@ fn messages(reply: &Reply) -> Vec<String> {
         if !data.is_empty() {
             out.push(data);
         }
-        out.into_iter().filter(|message| !message.trim().is_empty()).collect()
+        out.into_iter()
+            .filter(|message| !message.trim().is_empty())
+            .collect()
     } else if text.trim().is_empty() {
         Vec::new()
     } else {
@@ -126,7 +129,9 @@ fn messages(reply: &Reply) -> Vec<String> {
 
 fn error_for(message: &Value, text: &str) -> Option<String> {
     let id = message.get("id")?.clone();
-    Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": text}}).to_string())
+    Some(
+        json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": text}}).to_string(),
+    )
 }
 
 pub fn run() {
@@ -154,7 +159,11 @@ pub fn run() {
                     out = messages(&reply);
                 } else if let Some(error) = error_for(
                     &message,
-                    &format!("FlowPlan answered HTTP {}: {}", reply.status, String::from_utf8_lossy(&reply.body).trim()),
+                    &format!(
+                        "FlowPlan answered HTTP {}: {}",
+                        reply.status,
+                        String::from_utf8_lossy(&reply.body).trim()
+                    ),
                 ) {
                     out.push(error);
                 }
@@ -169,7 +178,10 @@ pub fn run() {
             }
         }
         for reply in out {
-            if writeln!(stdout, "{reply}").and_then(|_| stdout.flush()).is_err() {
+            if writeln!(stdout, "{reply}")
+                .and_then(|_| stdout.flush())
+                .is_err()
+            {
                 return;
             }
         }
@@ -201,6 +213,8 @@ mod tests {
     #[test]
     fn notifications_get_no_error_reply() {
         assert!(error_for(&json!({"method": "notifications/initialized"}), "x").is_none());
-        assert!(error_for(&json!({"id": 7, "method": "tools/list"}), "x").unwrap().contains("\"id\":7"));
+        assert!(error_for(&json!({"id": 7, "method": "tools/list"}), "x")
+            .unwrap()
+            .contains("\"id\":7"));
     }
 }

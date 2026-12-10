@@ -32,6 +32,18 @@ import { formatCardRef } from "../lib/refs";
 import CardNode, { type CardNodeData } from "./CardNode";
 
 
+/** Width of the sidebar lying over the canvas, from the shell's variable. */
+function sidebarInset(): number {
+  const shell = document.querySelector<HTMLElement>(".fp-shell");
+  return shell ? parseFloat(getComputedStyle(shell).getPropertyValue("--fp-sidebar-w")) || 0 : 0;
+}
+
+/** Width of the agent panel lying over the canvas's right edge. */
+function agentInset(): number {
+  const main = document.querySelector<HTMLElement>(".fp-main");
+  return main ? parseFloat(getComputedStyle(main).getPropertyValue("--fp-agent-over")) || 0 : 0;
+}
+
 /* ---- Dot grid ----
    The same grid as Google Stitch's canvas (read from its bundle): React
    Flow's dot Background with a 16px gap and 2px dots, scaled by a level that
@@ -412,7 +424,11 @@ function FlowCanvasInner({
   // The toolbar floats over the top of the canvas: keep cards clear of it.
   const fitView = useCallback(
     (options?: { duration?: number }) =>
-      rawFitView({ duration: options?.duration, padding: { top: "84px", bottom: "64px", left: "48px", right: "48px" } }),
+      rawFitView({
+        duration: options?.duration,
+        // The glass sidebar lies over the canvas's left edge.
+        padding: { top: "84px", bottom: "64px", left: `${sidebarInset() + 48}px`, right: `${agentInset() + 48}px` },
+      }),
     [rawFitView],
   );
   const hasFitView = useRef(false);
@@ -785,7 +801,7 @@ function FlowCanvasInner({
         </div>
       )}
 
-      <div className="absolute bottom-3.5 left-3.5 z-[5] animate-zoom-in">
+      <div className="absolute bottom-3.5 z-[5] animate-zoom-in" style={{ left: "calc(var(--fp-sidebar-w, 0px) + 14px)" }}>
         <div className="fp-tool-group" role="toolbar" aria-label="Zoom">
           <button type="button" className="fp-tool-btn" aria-label="Zoom out" title="Zoom out" onClick={() => zoomOut({ duration: 200 })}>
             <Minus size={14} />

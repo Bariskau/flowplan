@@ -14,7 +14,6 @@ import {
   DotsThreeVertical,
   DownloadSimple,
   MagnifyingGlass,
-  Cards,
   CalendarBlank,
   PlugsConnected,
   GearSix,
@@ -135,7 +134,7 @@ function ProjectHeader({
         onClick={onToggle}
         title={missing ? `Folder not found: ${project.path}` : project.path}
         aria-expanded={!collapsed}
-        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-transparent border-none px-1 py-1 text-left cursor-pointer hover:bg-white/[0.03]"
+        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border-none bg-transparent px-1.5 py-1 text-left cursor-pointer transition-colors hover:bg-[rgba(218,220,224,0.05)]"
       >
         <CaretRight
           size={10}
@@ -167,7 +166,7 @@ function ProjectHeader({
         ) : (
           <span
             className={`min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[12px] font-medium ${
-              missing ? "text-white/45" : "text-white/70"
+              missing ? "text-[#bdc1c6]/50" : "text-[#bdc1c6]"
             }`}
           >
             {project.name}
@@ -222,6 +221,41 @@ function ProjectHeader({
         </DropdownMenu>
       </div>
     </div>
+  );
+}
+
+/* ---- How far a plan has run: a ring of its finished cards ---- */
+function PlanProgress({ plan }: { plan: Plan }) {
+  const total = plan.steps.length;
+  const finished = plan.steps.filter((card) => card.run?.status === "done" || card.run?.status === "skipped").length;
+  const failed = plan.steps.some((card) => card.run?.status === "failed" || card.run?.status === "needs_review");
+  const running = plan.steps.some((card) => card.run?.status === "running");
+  const r = 12;
+  const length = 2 * Math.PI * r;
+  const share = total ? finished / total : 0;
+  const color = failed ? "#f7c95c" : finished === total && total > 0 ? "#0bd972" : running ? "#60a5fa" : "#bdc1c6";
+  const label = total === 0 ? "No cards yet" : `${finished} of ${total} cards done`;
+  return (
+    <span className="relative grid h-9 w-9 shrink-0 place-items-center" title={label} aria-label={label}>
+      <svg width="30" height="30" viewBox="0 0 30 30" className="-rotate-90" aria-hidden>
+        <circle cx="15" cy="15" r={r} fill="none" stroke="rgba(218,220,224,0.12)" strokeWidth="2.5" strokeDasharray={total ? undefined : "2.5 3"} />
+        {share > 0 && (
+          <circle
+            cx="15"
+            cy="15"
+            r={r}
+            fill="none"
+            stroke={color}
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeDasharray={`${share * length} ${length}`}
+          />
+        )}
+      </svg>
+      <span className="absolute text-[9.5px] font-semibold tabular-nums text-[#bdc1c6]">
+        {total ? (finished === total ? "✓" : `${finished}/${total}`) : ""}
+      </span>
+    </span>
   );
 }
 
@@ -391,10 +425,11 @@ function Sidebar({
     return (
       <div
         onClick={() => onSelect(p.id)}
-        className={`plan-row group flex items-center gap-2 px-3 py-2.5 rounded-[10px] cursor-pointer transition-all duration-150 ${
-          act ? "bg-white/8" : "hover:bg-white/[0.04] active:bg-white/8"
+        className={`plan-row group flex items-center gap-3 rounded-2xl p-1.5 pr-1 cursor-pointer transition-colors duration-150 ease-[cubic-bezier(0.2,0,0,1)] ${
+          act ? "bg-[rgba(218,220,224,0.1)]" : "hover:bg-[rgba(218,220,224,0.05)] active:bg-[rgba(218,220,224,0.15)]"
         }`}
       >
+        <PlanProgress plan={p} />
         {/* Info */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -404,17 +439,16 @@ function Sidebar({
                 title={collabStatus === "hosting" ? "Hosting room" : "Joined room"}
               />
             )}
-            <div
-              className={`min-w-0 text-sm leading-snug whitespace-nowrap overflow-hidden text-ellipsis ${act ? "text-white" : "text-white/80"}`}
-            >
+            <div className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13.5px] font-medium leading-snug text-[#f1f3f4]">
               {p.title}
             </div>
           </div>
-          <div className="flex items-center gap-1 mt-1 text-[11px] text-white/30">
-            <Cards size={12} weight="regular" className="shrink-0 -mt-px" />
-            <span>{p.steps.length}</span>
-            <span>·</span>
-            <CalendarBlank size={11} weight="regular" className="shrink-0 -mt-px" />
+          <div className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-[#bdc1c6]/80">
+            <span>
+              {p.steps.length} card{p.steps.length === 1 ? "" : "s"}
+            </span>
+            <span className="text-[#bdc1c6]/40">·</span>
+            <CalendarBlank size={11} className="shrink-0" />
             <span>{formatDate(p.createdAt)}</span>
           </div>
         </div>
@@ -504,19 +538,20 @@ function Sidebar({
       </div>
 
       {/* ---- Search bar ---- */}
-      <div className="mx-2.5 mb-1.5 mt-1 flex h-8 items-center rounded-full bg-white/[0.07] px-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)] transition-colors duration-200 focus-within:bg-white/[0.11]">
-        <MagnifyingGlass size={14} className="text-white/30 mr-2 shrink-0" />
+      <label className="mx-3 mb-2 mt-1 flex h-10 cursor-text items-center gap-2.5 rounded-2xl bg-[rgba(39,41,42,0.575)] px-3 text-[#bdc1c6] shadow-[inset_0_0_0_1px_transparent] transition-[background,box-shadow] duration-150 hover:bg-[rgba(66,69,71,0.5)] focus-within:shadow-[inset_0_0_0_2px_#f1f3f4]">
+        <MagnifyingGlass size={16} className="shrink-0" />
         <input
           type="text"
           placeholder="Search plans"
+          aria-label="Search plans"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="flex-1 bg-transparent border-none outline-none text-white text-sm font-sans placeholder:text-white/25"
+          className="min-w-0 flex-1 border-none bg-transparent font-sans text-[13.5px] text-[#f1f3f4] outline-none placeholder:text-[#bdc1c6]"
         />
-      </div>
+      </label>
 
       {/* ---- Plan list ---- */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-1.5" style={{ scrollbarWidth: "none" }}>
+      <div className="flex-1 min-h-0 overflow-y-auto px-2" style={{ scrollbarWidth: "none" }}>
         {/* With nothing at all, the canvas explains how to start; the list only says it is empty. */}
         {plans.length === 0 && projects.length === 0 && (
           <div className="px-3 py-8 text-center text-[12px] leading-relaxed text-white/35">
@@ -549,7 +584,7 @@ function Sidebar({
                   onReveal={() => onRevealProject(group.project.id)}
                 />
                 {!collapsed && (
-                  <div className="flex flex-col gap-1 pl-3">
+                  <div className="flex flex-col gap-0.5">
                     {group.plans.length === 0 ? (
                       <button
                         type="button"
@@ -583,7 +618,7 @@ function Sidebar({
       </div>
 
       {/* ---- Footer: collaboration, the MCP server and settings, in one strip ---- */}
-      <div className="shrink-0 border-t border-white/[0.06] px-2.5 pb-2.5 pt-2">
+      <div className="shrink-0 border-t border-[rgba(218,220,224,0.1)] px-2.5 pb-2.5 pt-2">
         {collabSession && (
           <div
             className="mb-1.5 flex items-center gap-2 rounded-[10px] bg-white/[0.04] py-1.5 pl-2.5 pr-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]"

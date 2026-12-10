@@ -284,7 +284,7 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
   return (
     <section
       aria-label="Agent"
-      className={`fp-dock-right ${resizing ? "select-none" : ""}`}
+      className={`fp-dock-right fp-agent ${resizing ? "select-none" : ""}`}
       style={{ width: maximized ? "min(100%, calc(100vw - 120px))" : width, maxWidth: "calc(100vw - 120px)", transition: resizing ? "none" : "width 0.3s cubic-bezier(0.32,0.72,0,1)" }}
     >
       {/* Resize from the left edge */}

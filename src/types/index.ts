@@ -41,6 +41,8 @@ export interface Card {
   projectId?: string | null;
   /** Execution state; missing on cards from older files. */
   run?: CardRun;
+  /** Earlier runs, newest first. */
+  runHistory?: CardRun[];
   files: string[];
   dependencies: string[];
   fileChanges?: Record<string, FileChange>;
@@ -64,7 +66,7 @@ export interface Plan {
 export type CliTool = "claude" | "codex" | "agy";
 export type SessionTool = CliTool | "shell";
 
-export type RunStatus = "pending" | "running" | "done" | "failed" | "skipped" | "needs_review";
+export type RunStatus = "pending" | "running" | "done" | "failed" | "skipped" | "needs_review" | "stopped";
 
 export interface CardRun {
   status: RunStatus;
@@ -142,6 +144,10 @@ export interface Feedback {
   ownerUserId?: string;
   ownerUsername?: string;
   ownerAvatarSeed?: string;
+  /** Closed by the user. */
+  resolved?: boolean;
+  /** Typed into a live agent session when it was sent. */
+  sentToAgent?: boolean;
 }
 
 export interface AppState {

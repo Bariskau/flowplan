@@ -4,7 +4,7 @@ import { TC } from "../lib/theme";
 import { Md } from "../lib/markdown";
 import { formatCardRef } from "../lib/refs";
 import type { Card, FileChange } from "../types";
-import { Folders, Copy, MagnifyingGlass, Compass, Plus, PencilSimple, Flask, Play, TerminalWindow, Check, X as XIcon, Warning, ArrowBendDownRight, ChatCircle } from "@phosphor-icons/react";
+import { Folders, Copy, MagnifyingGlass, Compass, Plus, PencilSimple, Flask, Play, TerminalWindow, ChatCircle } from "@phosphor-icons/react";
 import { changeLevel, levelSummary, normalizeChangeType } from "../lib/fileChanges";
 
 export const CW = 240;
@@ -38,53 +38,20 @@ export interface CardNodeData extends Record<string, unknown> {
   onSendToChat?: (cardId: string) => void;
 }
 
-const STATUS_STYLE: Record<string, { label: string; className: string; icon: React.ReactNode }> = {
-  running: {
-    label: "Running",
-    className: "bg-[rgba(96,165,250,0.14)] text-[#93c5fd] ring-[rgba(96,165,250,0.3)]",
-    icon: <span className="h-1.5 w-1.5 rounded-full bg-[#60a5fa] animate-pulse" />,
-  },
-  done: {
-    label: "Done",
-    className: "bg-fp-success/12 text-fp-success ring-fp-success/30",
-    icon: <Check size={9} weight="bold" />,
-  },
-  failed: {
-    label: "Failed",
-    className: "bg-fp-danger/12 text-fp-danger ring-fp-danger/30",
-    icon: <XIcon size={9} weight="bold" />,
-  },
-  needs_review: {
-    label: "Review",
-    className: "bg-[rgba(247,201,92,0.12)] text-[#f7c95c] ring-[rgba(247,201,92,0.3)]",
-    icon: <Warning size={9} weight="bold" />,
-  },
-  skipped: {
-    label: "Skipped",
-    className: "bg-white/[0.05] text-white/45 ring-white/10",
-    icon: <ArrowBendDownRight size={9} weight="bold" />,
-  },
+const STATUS_STYLE: Record<string, { label: string; dot: string; text: string }> = {
+  running: { label: "Running", dot: "bg-[#60a5fa] fp-busy-dot", text: "text-[#93c5fd]" },
+  done: { label: "Done", dot: "bg-[#0bd972]", text: "text-[#bdc1c6]" },
+  failed: { label: "Failed", dot: "bg-[#f84563]", text: "text-[#ff8a9b]" },
+  needs_review: { label: "Review", dot: "bg-[#f7c95c]", text: "text-[#f7c95c]" },
+  skipped: { label: "Skipped", dot: "bg-white/30", text: "text-[#9aa0a6]" },
 };
 
 function StatusPill({ status, ready, summary }: { status: string; ready?: boolean; summary?: string | null }) {
-  const style = STATUS_STYLE[status];
-  if (!style && !ready) return null;
-  if (!style) {
-    return (
-      <span
-        className="inline-flex h-[18px] items-center gap-1 rounded-full px-1.5 text-[9.5px] font-medium text-fp-success/85 ring-1 ring-inset ring-fp-success/25"
-        title="All the cards it depends on are finished"
-      >
-        Ready
-      </span>
-    );
-  }
+  const style = STATUS_STYLE[status] ?? (ready ? { label: "Ready", dot: "bg-[#0bd972]/60", text: "text-[#0bd972]/85" } : null);
+  if (!style) return null;
   return (
-    <span
-      className={`inline-flex h-[18px] items-center gap-1 rounded-full px-1.5 text-[9.5px] font-medium ring-1 ring-inset ${style.className}`}
-      title={summary ?? style.label}
-    >
-      {style.icon}
+    <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${style.text}`} title={summary ?? style.label}>
+      <span className={`h-[6px] w-[6px] rounded-full ${style.dot}`} />
       {style.label}
     </span>
   );
@@ -180,9 +147,9 @@ function CardNode({ data, isConnectable }: NodeProps & { data: CardNodeData }) {
       }
     >
       {/* ---- Header: type, status, actions ---- */}
-      <div className="flex items-center gap-2 px-3 pt-3">
-        <span className="fp-card-icon shrink-0">{TypeIcon ? <TypeIcon size={12} weight="bold" /> : null}</span>
-        <span className="text-[10px] font-semibold uppercase tracking-[0.06em]" style={{ color: `rgba(${rgbOf(tc.c)}, 0.95)` }}>
+      <div className="flex h-[22px] items-center gap-2.5 px-3.5 pt-[15px] box-content">
+        <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#bdc1c6]">
+          {TypeIcon ? <TypeIcon size={11} weight="bold" style={{ color: `rgb(${rgbOf(tc.c)})` }} /> : null}
           {tc.l}
         </span>
         <StatusPill status={runStatus} ready={ready && runStatus === "pending"} summary={card.run?.summary} />
@@ -197,13 +164,14 @@ function CardNode({ data, isConnectable }: NodeProps & { data: CardNodeData }) {
               }}
               title={running ? "Show terminal" : "Run this card"}
               aria-label={running ? "Show terminal" : "Run this card"}
-              className={`nodrag flex h-[22px] w-[22px] items-center justify-center rounded-full border-none cursor-pointer transition-all duration-150 ${
+              className={`nodrag inline-flex h-[22px] items-center gap-1 rounded-full border-none px-2 text-[11px] font-medium cursor-pointer transition-[background,opacity] duration-150 ${
                 running
                   ? "bg-[rgba(96,165,250,0.16)] text-[#93c5fd] hover:bg-[rgba(96,165,250,0.26)]"
-                  : "bg-white/[0.06] text-white/60 opacity-0 hover:bg-fp-success/20 hover:text-fp-success group-hover/card:opacity-100 focus-visible:opacity-100"
+                  : "bg-white/[0.08] text-[#f1f3f4] opacity-0 hover:bg-white/[0.14] group-hover/card:opacity-100 focus-visible:opacity-100"
               }`}
             >
-              {running ? <TerminalWindow size={11} /> : <Play size={9} weight="fill" />}
+              {running ? <TerminalWindow size={11} /> : <Play size={8} weight="fill" />}
+              {running ? "Watch" : "Run"}
             </button>
           )}
           <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/card:opacity-100 focus-within:opacity-100">
@@ -227,14 +195,14 @@ function CardNode({ data, isConnectable }: NodeProps & { data: CardNodeData }) {
       </div>
 
       {/* ---- Body ---- */}
-      <div className="fp-card-body flex flex-1 flex-col gap-1.5 px-3 pb-3 pt-2.5">
-        <div className="text-[13px] font-semibold leading-[1.3] tracking-[-0.015em] text-white/95 [-webkit-line-clamp:2] [-webkit-box-orient:vertical] [display:-webkit-box] overflow-hidden">
+      <div className="fp-card-body flex flex-1 flex-col gap-1.5 px-3.5 pb-3 pt-2.5">
+        <div className="text-[13.5px] font-semibold leading-[1.35] tracking-[-0.01em] text-[#f1f3f4] [-webkit-line-clamp:2] [-webkit-box-orient:vertical] [display:-webkit-box] overflow-hidden">
           {card.title}
         </div>
 
         {descTruncated && (
-          <div className="overflow-hidden text-[11px] leading-[1.5] text-white/55 [-webkit-line-clamp:3] [-webkit-box-orient:vertical] [display:-webkit-box]">
-            <Md text={descTruncated} fontSize={11} color="rgba(255,255,255,0.55)" compact />
+          <div className="overflow-hidden text-[11.5px] leading-[1.55] [-webkit-line-clamp:3] [-webkit-box-orient:vertical] [display:-webkit-box]">
+            <Md text={descTruncated} fontSize={11.5} color="rgba(189,193,198,0.9)" compact />
           </div>
         )}
 
@@ -249,7 +217,7 @@ function CardNode({ data, isConnectable }: NodeProps & { data: CardNodeData }) {
 
         {/* ---- Footer: files and feedback ---- */}
         {(visibleFiles.length > 0 || feedbackCount > 0) && (
-          <div className="mt-1 flex min-w-0 items-center gap-1 overflow-hidden border-t border-white/[0.06] pt-2">
+          <div className="mt-1 flex min-w-0 items-center gap-2.5 overflow-hidden border-t border-[rgba(218,220,224,0.08)] pt-2">
             {visibleFiles.map((f) => {
               const change = card.fileChanges?.[f];
               const fileName = f.split("/").pop() || f;
@@ -291,7 +259,7 @@ function CardNode({ data, isConnectable }: NodeProps & { data: CardNodeData }) {
           </div>
         )}
         {changeSummary && (
-          <div className="text-[9.5px] text-white/30" title="Proposed changes by detail level">
+          <div className="text-[10px] text-[#9aa0a6]/80" title="Proposed changes by detail level">
             {changedCount} file{changedCount === 1 ? "" : "s"} · {changeSummary}
           </div>
         )}

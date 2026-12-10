@@ -214,7 +214,8 @@ fn claude_catalog() -> Option<Vec<ModelOption>> {
         .filter_map(Result::ok)
         .filter(|entry| entry.file_name().to_string_lossy().ends_with("-cc.json"))
         .max_by_key(|entry| entry.metadata().and_then(|meta| meta.modified()).ok())?;
-    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(newest.path()).ok()?).ok()?;
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(newest.path()).ok()?).ok()?;
     let models = json.pointer("/catalog/config/models")?.as_array()?;
     let mut main = Vec::new();
     let mut more = Vec::new();

@@ -1,30 +1,32 @@
-import React, { useState, useCallback, useRef } from "react";
+import React, { useState, useCallback } from "react";
 import { changeLevel, changeStats, levelSummary, LEVEL_HINT, LEVEL_LABEL, normalizeChangeType } from "../lib/fileChanges";
 import {
   Folders,
   X,
   PencilSimple,
   Trash,
-  PaperPlaneTilt,
   ChatCircleDots,
   Lightning,
-  Warning,
   CheckCircle,
   Copy,
-  ChatCircleText,
+  CaretDown,
+  CaretRight,
+  ArrowUp,
 } from "@phosphor-icons/react";
 import { TC, FB } from "../lib/theme";
 import { Md } from "../lib/markdown";
-import type { Card, Feedback, FileChange, Project } from "../types";
+import type { Card, CardRun, Feedback, FileChange, Project } from "../types";
 import Button from "./ui/Button";
 import IconButton from "./ui/IconButton";
-import Chip, { type ChipVariant } from "./ui/Chip";
 import ClampedMarkdown from "./ui/ClampedMarkdown";
 import TypePicker from "./ui/TypePicker";
 import SegmentedControl from "./ui/SegmentedControl";
-import { TYPE_CHIP, TYPE_GRADIENT } from "../lib/cardTypes";
 import Avatar from "./ui/Avatar";
 import Select from "./ui/Select";
+import { STATUS_COPY, relativeTime } from "./RunFlow";
+import { toolIcon, TOOL_LABEL } from "./TerminalPanel";
+
+type FeedbackKind = "question" | "directive" | "issue";
 
 /* ---- Props ---- */
 interface DetailDrawerProps {
@@ -35,8 +37,11 @@ interface DetailDrawerProps {
   allCards: Card[];
   readOnly?: boolean;
   onClose: () => void;
+  /** Keeps the feedback on the card; the agent reads it on its next run. */
   onAddFeedback: (cardId: string, type: string, text: string) => void;
   onDeleteFeedback: (id: string) => void;
+  /** Closes feedback, or opens it again. */
+  onResolveFeedback?: (id: string, resolved: boolean) => void;
   onFileClick: (path: string, change: FileChange) => void;
   onSelectCard: (id: string) => void;
   onEditCard?: (planId: string, cardId: string, updates: Record<string, any>) => void;
@@ -44,45 +49,65 @@ interface DetailDrawerProps {
   projects?: Project[];
   /** The plan's project; a card without its own project runs there. */
   planProjectId?: string | null;
-  /** Run status and actions, shown above the card's content. */
+  /** The run state line under the title, with its action. */
   runSection?: React.ReactNode;
-  /** Sends the feedback text to the plan's agent chat instead of saving it. */
-  onAskChat?: (cardId: string, type: "question" | "directive" | "issue", text: string) => void;
+  /** Saves the feedback and types it into the agent session now (starting
+   *  the plan's chat when none is open). Missing where no agent can run. */
+  onSendToAgent?: (cardId: string, type: FeedbackKind, text: string) => void;
+  /** Sends feedback already on the card to the agent. */
+  onResendToAgent?: (feedback: Feedback) => void;
   /** Who answers there, e.g. "Claude Code". */
   chatAgentLabel?: string;
+  /** An agent session for this card or plan is open right now. */
+  chatLive?: boolean;
+}
+
+/* ---- Small pieces ---- */
+function SectionLabel({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
+  return (
+    <div className="mb-2 flex min-h-6 items-center gap-2 text-[12px] font-medium text-[#9aa0a6]">
+      {children}
+      <span className="flex-1" />
+      {right}
+    </div>
+  );
+}
+
+function Section({ children, last }: { children: React.ReactNode; last?: boolean }) {
+  return <div className={`px-4 py-3.5 ${last ? "" : "border-b border-[rgba(218,220,224,0.08)]"}`}>{children}</div>;
+}
+
+function Kbd({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="rounded-[5px] border border-[rgba(218,220,224,0.18)] px-1 text-[10.5px] font-medium text-[#bdc1c6]">
+      {children}
+    </span>
+  );
 }
 
 /* ---- Changes list ---- */
-const CHANGE_MARK: Record<string, { letter: string; className: string; label: string }> = {
-  create: { letter: "A", className: "text-fp-success bg-fp-success/10", label: "New file" },
-  edit: { letter: "M", className: "text-fp-warning bg-fp-warning/10", label: "Edited" },
-  delete: { letter: "D", className: "text-fp-danger bg-fp-danger/10", label: "Deleted" },
-  rename: { letter: "R", className: "text-fp-purple bg-fp-purple/10", label: "Renamed" },
-};
-
-const LEVEL_PILL: Record<string, string> = {
-  intent: "text-white/45 ring-white/12",
-  snippet: "text-[#93c5fd] ring-[#60a5fa]/25",
-  diff: "text-fp-accent ring-fp-accent/25",
-  full: "text-fp-success ring-fp-success/25",
+const CHANGE_MARK: Record<string, { letter: string; label: string }> = {
+  create: { letter: "A", label: "New file" },
+  edit: { letter: "M", label: "Edited" },
+  delete: { letter: "D", label: "Deleted" },
+  rename: { letter: "R", label: "Renamed" },
 };
 
 function ChangesSection({ card, onFileClick }: { card: Card; onFileClick: (path: string, change: FileChange) => void }) {
   const changes = card.fileChanges ?? {};
   const changed = Object.keys(changes).sort();
   const referenced = card.files.filter((path) => !changes[path]);
+  if (changed.length === 0 && referenced.length === 0) return null;
   return (
-    <div className="p-3 border-b border-fp-border">
-      <div className="mb-2 flex items-baseline gap-2">
-        <span className="text-[10px] font-mono uppercase tracking-wider text-fp-dim">Changes</span>
-        {changed.length > 0 && <span className="text-[10.5px] text-white/30">{levelSummary(changes)}</span>}
-      </div>
-      {changed.length > 0 ? (
-        <div className="flex flex-col gap-1">
+    <Section>
+      <SectionLabel right={changed.length > 0 && <span className="text-[11px] font-normal text-[#9aa0a6]/80">{levelSummary(changes)}</span>}>
+        Changes{changed.length > 0 ? ` · ${changed.length}` : ""}
+      </SectionLabel>
+      {changed.length > 0 && (
+        <div className="-mx-2 flex flex-col">
           {changed.map((path) => {
             const change = changes[path];
-            const type = normalizeChangeType(change.changeType);
-            const mark = CHANGE_MARK[type];
+            const mark = CHANGE_MARK[normalizeChangeType(change.changeType)];
             const level = changeLevel(change);
             const stats = changeStats(change);
             const slash = path.lastIndexOf("/");
@@ -91,51 +116,45 @@ function ChangesSection({ card, onFileClick }: { card: Card; onFileClick: (path:
                 key={path}
                 type="button"
                 onClick={() => onFileClick(path, change)}
-                className="group flex w-full flex-col gap-0.5 rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-left transition-colors hover:border-white/[0.06] hover:bg-white/[0.03]"
+                className="flex w-full flex-col gap-0.5 rounded-xl border-none bg-transparent px-2 py-1.5 text-left transition-colors hover:bg-[rgba(218,220,224,0.05)]"
               >
-                <span className="flex w-full items-center gap-2">
+                <span className="flex w-full items-center gap-2.5">
                   <span
-                    className={`flex h-[16px] w-[16px] shrink-0 items-center justify-center rounded-[5px] font-mono text-[9.5px] font-bold ${mark.className}`}
+                    className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[6px] bg-[rgba(218,220,224,0.08)] font-mono text-[10px] font-semibold text-[#bdc1c6]"
                     title={mark.label}
                   >
                     {mark.letter}
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]" title={path}>
-                    <span className="text-white/35">{slash >= 0 ? path.slice(0, slash + 1) : ""}</span>
-                    <span className="text-white/85">{slash >= 0 ? path.slice(slash + 1) : path}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[12px]" title={path}>
+                    <span className="text-[#9aa0a6]">{slash >= 0 ? path.slice(0, slash + 1) : ""}</span>
+                    <span className="text-[#f1f3f4]">{slash >= 0 ? path.slice(slash + 1) : path}</span>
                   </span>
                   {stats && (stats.added > 0 || stats.removed > 0) && (
-                    <span className="shrink-0 font-mono text-[10px]">
-                      <span className="text-fp-success">+{stats.added}</span>{" "}
-                      <span className="text-fp-danger">−{stats.removed}</span>
+                    <span className="shrink-0 font-mono text-[10.5px] text-[#9aa0a6]">
+                      +{stats.added} −{stats.removed}
                     </span>
                   )}
-                  <span
-                    className={`shrink-0 rounded-full px-1.5 py-[1px] text-[9.5px] font-medium ring-1 ring-inset ${LEVEL_PILL[level]} ${level === "intent" ? "ring-dashed" : ""}`}
-                    title={LEVEL_HINT[level]}
-                  >
+                  <span className="shrink-0 text-[11px] font-medium text-[#9aa0a6]" title={LEVEL_HINT[level]}>
                     {LEVEL_LABEL[level]}
                   </span>
                 </span>
                 {change.summary && (
-                  <span className="pl-6 text-[11.5px] leading-snug text-white/50 line-clamp-2">{change.summary}</span>
+                  <span className="line-clamp-2 pl-7 text-[12px] leading-snug text-[#bdc1c6]/85">{change.summary}</span>
                 )}
               </button>
             );
           })}
         </div>
-      ) : (
-        referenced.length === 0 && <div className="text-xs text-fp-dim italic">No files</div>
       )}
       {referenced.length > 0 && (
         <div className={changed.length ? "mt-2.5" : ""}>
-          <div className="mb-1 text-[10.5px] text-white/30">Reads</div>
+          <div className="mb-1 text-[11px] text-[#9aa0a6]">Reads</div>
           <div className="flex flex-wrap gap-1">
             {referenced.map((path) => (
               <span
                 key={path}
                 title={path}
-                className="max-w-[220px] truncate rounded-md bg-white/[0.035] px-1.5 py-0.5 font-mono text-[10.5px] text-white/50"
+                className="max-w-[220px] truncate rounded-md bg-[rgba(218,220,224,0.06)] px-1.5 py-0.5 font-mono text-[11px] text-[#bdc1c6]"
               >
                 {path.split("/").pop() || path}
               </span>
@@ -143,7 +162,7 @@ function ChangesSection({ card, onFileClick }: { card: Card; onFileClick: (path:
           </div>
         </div>
       )}
-    </div>
+    </Section>
   );
 }
 
@@ -166,139 +185,339 @@ export function typeIcon(type: string) {
   }
 }
 
-/* ---- Change type → Chip variant ---- */
-/* ---- Feedback Protocol card colors ---- */
-const FB_CARD: Record<string, { gradientFrom: string; gradientTo: string; color: string }> = {
-  question: { gradientFrom: "rgba(66,133,244,0.03)", gradientTo: "rgba(66,133,244,0.015)", color: "#4285f4" },
-  directive: { gradientFrom: "rgba(251,188,4,0.03)", gradientTo: "rgba(251,188,4,0.015)", color: "#fbbc04" },
-  issue: { gradientFrom: "rgba(234,67,53,0.03)", gradientTo: "rgba(234,67,53,0.015)", color: "#ea4335" },
-};
+/* ---- Feedback ---- */
+type FeedbackState = { label: string; dot: string; text: string };
 
-/* ---- Feedback type → Chip variant ---- */
-const FB_CHIP: Record<string, ChipVariant> = {
-  question: "info",
-  directive: "warning",
-  issue: "danger",
-};
+function feedbackState(fb: Feedback): FeedbackState {
+  if (fb.resolved) return { label: "Resolved", dot: "bg-[#0bd972]", text: "text-[#9aa0a6]" };
+  if (fb.type === "question" && fb.answer) return { label: "Answered", dot: "bg-[#0bd972]", text: "text-[#7ee2ad]" };
+  if (fb.read) return { label: "Seen by the agent", dot: "bg-[#0bd972]", text: "text-[#7ee2ad]" };
+  if (fb.sentToAgent) return { label: "Sent to the agent", dot: "bg-[#60a5fa]", text: "text-[#93c5fd]" };
+  if (fb.type === "issue") return { label: "Open issue · the agent hasn't read it", dot: "bg-[#f84563]", text: "text-[#ff8a9b]" };
+  return { label: "Note · the agent hasn't read it", dot: "bg-[#9aa0a6]", text: "text-[#9aa0a6]" };
+}
 
-/* ---- FeedbackItem sub-component (Protocol-style card) ---- */
-function FeedbackItem({
+function LinkButton({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="border-none bg-transparent p-0 text-[12px] font-medium text-[#bdc1c6] transition-colors hover:text-[#f1f3f4]"
+    >
+      {children}
+    </button>
+  );
+}
+
+function FeedbackRow({
   fb,
-  onDelete,
+  agentLabel,
   readOnly,
+  onDelete,
+  onResolve,
+  onResend,
 }: {
   fb: Feedback;
-  onDelete: (id: string) => void;
+  agentLabel: string;
   readOnly?: boolean;
+  onDelete: (id: string) => void;
+  onResolve?: (id: string, resolved: boolean) => void;
+  onResend?: (fb: Feedback) => void;
 }) {
-  const [hovered, setHovered] = useState(false);
-  const glowRef = useRef<HTMLDivElement>(null);
-  const overlayRef = useRef<HTMLDivElement>(null);
-
-  const style = FB[fb.type] || FB.question;
-  const fc = FB_CARD[fb.type] || FB_CARD.question;
-  const isAnswered = fb.type === "question" && fb.answer;
-  const isAcknowledged = fb.type !== "question" && fb.read;
-
-  const handleMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const mask = `radial-gradient(180px at ${x}px ${y}px, white, transparent)`;
-    if (glowRef.current) glowRef.current.style.maskImage = mask;
-    if (overlayRef.current) overlayRef.current.style.maskImage = mask;
-  }, []);
-
-  const fbIcon =
-    fb.type === "question" ? (
-      <ChatCircleDots size={11} weight="bold" />
-    ) : fb.type === "directive" ? (
-      <Lightning size={11} weight="bold" />
-    ) : (
-      <Warning size={11} weight="bold" />
-    );
-
+  const state = feedbackState(fb);
+  const settled = fb.resolved;
+  const canResend = !readOnly && onResend && !fb.resolved && !fb.read && !fb.answer;
   return (
-    <div
-      className="group relative flex rounded-2xl mb-2.5"
-      onMouseMove={handleMouseMove}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-    >
-      {/* ── Effects layer ── */}
-      <div className="pointer-events-none">
-        <div
-          ref={glowRef}
-          className="absolute inset-0 rounded-2xl opacity-0 transition duration-300 group-hover:opacity-100"
-          style={{
-            background: `linear-gradient(to right, ${fc.gradientFrom}, ${fc.gradientTo})`,
-            maskImage: "radial-gradient(180px at 0px 0px, white, transparent)",
-          }}
-        />
-      </div>
-
-      {/* Ring border — type-colored on hover */}
-      <div
-        className="absolute inset-0 rounded-2xl transition duration-300 pointer-events-none"
-        style={{ boxShadow: `inset 0 0 0 1px ${hovered ? fc.color + "22" : "rgba(255,255,255,0.1)"}` }}
+    <div className={`group flex gap-2.5 py-2.5 ${settled ? "opacity-70" : ""}`}>
+      <Avatar
+        user={{ username: fb.ownerUsername || "You", avatarSeed: fb.ownerAvatarSeed || `feedback-${fb.id}` }}
+        size="sm"
+        className="mt-px shrink-0"
       />
-
-      {/* ── Content ── */}
-      <div className="relative rounded-2xl px-3.5 py-3 w-full">
-        {/* Header */}
-        <div className="flex items-center gap-2 mb-1.5">
-          {/* Type chip */}
-          <Chip variant={FB_CHIP[fb.type] || "default"} size="xs" icon={fbIcon}>
-            {style.label}
-          </Chip>
-
-          {/* Status */}
-          <span
-            className={`text-[9px] font-medium inline-flex items-center gap-1 ${isAnswered || isAcknowledged ? "text-fp-success" : "text-fp-dim"}`}
-          >
-            <span
-              className={`w-1 h-1 rounded-full inline-block ${isAnswered || isAcknowledged ? "bg-fp-success" : "bg-fp-dim/40"}`}
-            />
-            {fb.type === "question" ? (isAnswered ? "Answered" : "Pending") : isAcknowledged ? "Ack" : "Pending"}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5 text-[12px]">
+          <span className="truncate font-semibold text-[#f1f3f4]">{fb.ownerUsername || "You"}</span>
+          <span className="shrink-0 text-[#9aa0a6]">
+            · {FB[fb.type]?.label.toLowerCase() ?? fb.type} · {relativeTime(fb.timestamp)}
           </span>
-
           <span className="flex-1" />
-
           {!readOnly && (
             <IconButton
               variant="danger"
               size="sm"
-              icon={<Trash size={11} weight="bold" />}
+              icon={<Trash size={12} />}
               label="Delete feedback"
               onClick={() => onDelete(fb.id)}
-              className={`transition-opacity duration-150 ${hovered ? "opacity-100" : "opacity-0"}`}
+              className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
             />
           )}
         </div>
-
-        <div className="mb-2 flex items-center gap-2 text-[10px] text-white/40">
-          <Avatar
-            user={{
-              username: fb.ownerUsername || "FlowPlan",
-              avatarSeed: fb.ownerAvatarSeed || `feedback-${fb.id}`,
-            }}
-            size="sm"
-          />
-          <span className="font-medium text-white/56">{fb.ownerUsername || "Unknown user"}</span>
-        </div>
-
-        {/* Text */}
-        <p className="text-[12px] text-zinc-400 leading-relaxed">{fb.text}</p>
-
-        {/* Answer section */}
-        {isAnswered && (
-          <div className="mt-2 pt-2 border-t border-white/[0.06]">
-            <div className="text-[9px] font-semibold mb-1 uppercase tracking-wider text-fp-success inline-flex items-center gap-1">
-              <CheckCircle size={9} weight="bold" />
-              Answer
+        <p className="mt-0.5 select-text whitespace-pre-wrap text-[13px] leading-[20px] text-[#dadce0]">{fb.text}</p>
+        {fb.answer && (
+          <div className="mt-2 border-l-2 border-[rgba(218,220,224,0.14)] pl-2.5">
+            <div className="text-[11.5px] font-medium text-[#9aa0a6]">{agentLabel}</div>
+            <div className="select-text text-[12.5px] leading-[19px] text-[#bdc1c6]">
+              <Md text={fb.answer} fontSize={12.5} color="#bdc1c6" lineHeight={1.55} />
             </div>
-            <p className="text-[11px] text-fp-dim leading-relaxed">{fb.answer}</p>
           </div>
+        )}
+        <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px]">
+          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${state.dot}`} />
+          <span className={`min-w-0 truncate ${state.text}`}>{state.label}</span>
+          <span className="flex-1" />
+          {canResend && <LinkButton onClick={() => onResend!(fb)}>Send to agent</LinkButton>}
+          {!readOnly && onResolve && (
+            <LinkButton onClick={() => onResolve(fb.id, !fb.resolved)}>{fb.resolved ? "Reopen" : "Resolve"}</LinkButton>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FeedbackSection({
+  feedbacks,
+  agentLabel,
+  readOnly,
+  onDelete,
+  onResolve,
+  onResend,
+}: {
+  feedbacks: Feedback[];
+  agentLabel: string;
+  readOnly?: boolean;
+  onDelete: (id: string) => void;
+  onResolve?: (id: string, resolved: boolean) => void;
+  onResend?: (fb: Feedback) => void;
+}) {
+  const [showResolved, setShowResolved] = useState(false);
+  const newestFirst = [...feedbacks].sort((a, b) => b.timestamp - a.timestamp);
+  const open = newestFirst.filter((fb) => !fb.resolved);
+  const resolved = newestFirst.filter((fb) => fb.resolved);
+  const row = (fb: Feedback) => (
+    <FeedbackRow
+      key={fb.id}
+      fb={fb}
+      agentLabel={agentLabel}
+      readOnly={readOnly}
+      onDelete={onDelete}
+      onResolve={onResolve}
+      onResend={onResend}
+    />
+  );
+  return (
+    <Section>
+      <SectionLabel right={open.length > 0 && <span className="text-[11px] font-normal">{open.length} open</span>}>
+        Feedback{feedbacks.length > 0 ? ` · ${feedbacks.length}` : ""}
+      </SectionLabel>
+      {feedbacks.length === 0 ? (
+        <div className="text-[12.5px] leading-[19px] text-[#9aa0a6]">
+          Nothing yet. Ask the agent something or give it a direction from the box below.
+        </div>
+      ) : (
+        <>
+          <div className="-mt-1 divide-y divide-[rgba(218,220,224,0.06)]">{open.map(row)}</div>
+          {open.length === 0 && <div className="text-[12.5px] text-[#9aa0a6]">All feedback is resolved.</div>}
+          {resolved.length > 0 && (
+            <div className="mt-1">
+              <button
+                type="button"
+                onClick={() => setShowResolved((value) => !value)}
+                aria-expanded={showResolved}
+                className="-ml-1 flex items-center gap-1.5 rounded-lg border-none bg-transparent px-1 py-1 text-[12px] font-medium text-[#bdc1c6] transition-colors hover:text-[#f1f3f4]"
+              >
+                {showResolved ? <CaretDown size={11} /> : <CaretRight size={11} />}
+                {resolved.length} resolved
+                {!showResolved && <span className="font-normal text-[#9aa0a6]">· last {relativeTime(resolved[0].timestamp)}</span>}
+              </button>
+              {showResolved && <div className="divide-y divide-[rgba(218,220,224,0.06)]">{resolved.map(row)}</div>}
+            </div>
+          )}
+        </>
+      )}
+    </Section>
+  );
+}
+
+/* ---- Runs ---- */
+const RUN_DOT: Record<string, string> = {
+  running: "bg-[#60a5fa]",
+  done: "bg-[#0bd972]",
+  failed: "bg-[#f84563]",
+  needs_review: "bg-[#f7c95c]",
+  skipped: "bg-[#9aa0a6]",
+  stopped: "bg-[#9aa0a6]",
+  pending: "bg-[#9aa0a6]",
+};
+
+function RunRow({ run, last, latest }: { run: CardRun; last: boolean; latest: boolean }) {
+  const when = run.finishedAt ?? run.startedAt;
+  return (
+    <div className="flex gap-3">
+      <div className="flex flex-col items-center">
+        <span className={`mt-[5px] h-[9px] w-[9px] shrink-0 rounded-full ${RUN_DOT[run.status] ?? RUN_DOT.pending} ${run.status === "running" ? "fp-busy-dot" : ""}`} />
+        {!last && <span className="mt-1 w-px flex-1 bg-[rgba(218,220,224,0.12)]" />}
+      </div>
+      <div className="min-w-0 flex-1 pb-3.5">
+        <div className="flex flex-wrap items-center gap-x-1 text-[12.5px]">
+          <span className="font-medium text-[#f1f3f4]">{STATUS_COPY[run.status]?.label ?? run.status}</span>
+          {run.tool && (
+            <span className="inline-flex items-center gap-1 text-[#9aa0a6]">
+              · {toolIcon(run.tool, 11)} {TOOL_LABEL[run.tool]}
+            </span>
+          )}
+          {run.status === "failed" && run.exitCode != null && run.exitCode !== 0 && <span className="text-[#9aa0a6]">· exit {run.exitCode}</span>}
+          {when && <span className="text-[#9aa0a6]">· {relativeTime(when)}</span>}
+        </div>
+        {run.summary && (
+          <div className="mt-1 select-text">
+            <ClampedMarkdown text={run.summary} lines={latest ? 4 : 2} fontSize={12.5} color="#bdc1c6" />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RunsSection({ card }: { card: Card }) {
+  const [showAll, setShowAll] = useState(false);
+  const runs: CardRun[] = [
+    ...(card.run && (card.run.status !== "pending" || card.run.startedAt) ? [card.run] : []),
+    ...(card.runHistory ?? []),
+  ];
+  if (runs.length === 0) return null;
+  const shown = showAll ? runs : runs.slice(0, 2);
+  const hidden = runs.length - shown.length;
+  return (
+    <Section last>
+      <SectionLabel>Runs · {runs.length}</SectionLabel>
+      <div>
+        {shown.map((run, index) => (
+          <RunRow
+            key={`${run.startedAt ?? "x"}-${index}`}
+            run={run}
+            latest={index === 0}
+            last={index === shown.length - 1}
+          />
+        ))}
+      </div>
+      {hidden > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowAll(true)}
+          className="-ml-1 flex items-center gap-1.5 rounded-lg border-none bg-transparent px-1 py-0.5 text-[12px] font-medium text-[#bdc1c6] hover:text-[#f1f3f4]"
+        >
+          <CaretRight size={11} />
+          {hidden} earlier run{hidden === 1 ? "" : "s"}
+        </button>
+      )}
+    </Section>
+  );
+}
+
+/* ---- Composer: ask, direct or report, to the card or the agent ---- */
+const KINDS: { id: FeedbackKind; label: string }[] = [
+  { id: "question", label: "Question" },
+  { id: "directive", label: "Directive" },
+  { id: "issue", label: "Issue" },
+];
+
+function Composer({
+  onSave,
+  onSendToAgent,
+  agentLabel,
+  chatLive,
+}: {
+  onSave: (type: FeedbackKind, text: string) => void;
+  onSendToAgent?: (type: FeedbackKind, text: string) => void;
+  agentLabel: string;
+  chatLive?: boolean;
+}) {
+  const [kind, setKind] = useState<FeedbackKind>("question");
+  const [text, setText] = useState("");
+  const empty = !text.trim();
+
+  const save = () => {
+    if (empty) return;
+    onSave(kind, text.trim());
+    setText("");
+  };
+  const send = () => {
+    if (empty) return;
+    if (!onSendToAgent) return save();
+    onSendToAgent(kind, text.trim());
+    setText("");
+  };
+
+  const placeholder =
+    kind === "question" ? "Ask the agent about this card…" : kind === "directive" ? "Tell the agent how to do it…" : "Describe what's wrong…";
+
+  return (
+    <div className="shrink-0 border-t border-[rgba(218,220,224,0.08)] px-3 pb-3 pt-2.5">
+      <div className="rounded-2xl border border-[rgba(218,220,224,0.1)] bg-[rgba(39,41,42,0.72)] px-3 pb-2 pt-2.5 transition-[border-color,box-shadow] focus-within:border-[#f1f3f4] focus-within:shadow-[inset_0_0_0_1px_#f1f3f4]">
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={placeholder}
+          aria-label="Feedback for the agent"
+          rows={2}
+          className="max-h-40 min-h-[44px] w-full resize-none border-none bg-transparent text-[13px] leading-[20px] text-[#f1f3f4] outline-none [field-sizing:content] placeholder:text-[#9aa0a6]"
+          onKeyDown={(e) => {
+            // Enter saves, as in any chat box; ⌘Enter goes to the agent;
+            // Shift+Enter is a new line.
+            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            if (e.metaKey || e.ctrlKey) send();
+            else save();
+          }}
+        />
+        <div className="mt-1.5 flex items-center gap-1">
+          <div role="radiogroup" aria-label="Kind" className="flex gap-0.5">
+            {KINDS.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                role="radio"
+                aria-checked={kind === option.id}
+                onClick={() => setKind(option.id)}
+                className={`h-6 rounded-full border-none px-2.5 text-[11.5px] font-medium transition-colors ${
+                  kind === option.id ? "bg-[#3c4043] text-[#f1f3f4]" : "bg-transparent text-[#bdc1c6] hover:bg-[rgba(218,220,224,0.06)]"
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <span className="flex-1" />
+          <Button variant={onSendToAgent ? "ghost" : "accent"} size="sm" onClick={save} disabled={empty} title="Keep it on the card (↩)">
+            Save
+          </Button>
+          {onSendToAgent && (
+            <Button
+              variant="accent"
+              size="sm"
+              icon={<ArrowUp size={12} weight="bold" />}
+              onClick={send}
+              disabled={empty}
+              title={`Send to ${agentLabel} now (⌘↩)`}
+            >
+              Send to agent
+            </Button>
+          )}
+        </div>
+      </div>
+      <div className="mt-1.5 flex items-center gap-1.5 px-1 text-[11px] text-[#9aa0a6]">
+        {onSendToAgent ? (
+          <>
+            <span className={`h-1.5 w-1.5 rounded-full ${chatLive ? "bg-[#0bd972]" : "bg-[#9aa0a6]/60"}`} />
+            <span className="truncate">{chatLive ? `${agentLabel} is open` : `Opens a chat with ${agentLabel}`}</span>
+            <span className="flex-1" />
+            <Kbd>↩</Kbd> save <Kbd>⌘↩</Kbd> agent
+          </>
+        ) : (
+          <span>
+            <Kbd>↩</Kbd> saves it on the card · the agent reads it on its next run
+          </span>
         )}
       </div>
     </div>
@@ -315,13 +534,16 @@ function DetailDrawer({
   onClose,
   onAddFeedback,
   onDeleteFeedback,
+  onResolveFeedback,
   onFileClick,
   onEditCard,
   projects = [],
   planProjectId = null,
   runSection,
-  onAskChat,
-  chatAgentLabel,
+  onSendToAgent,
+  onResendToAgent,
+  chatAgentLabel = "the agent",
+  chatLive,
 }: DetailDrawerProps) {
   const [editing, setEditing] = useState(false);
   const [editTitle, setEditTitle] = useState(card.title);
@@ -330,19 +552,12 @@ function DetailDrawer({
   const [editProjectId, setEditProjectId] = useState(card.projectId ?? "");
   const [editFiles, setEditFiles] = useState(card.files.join("\n"));
   const [editDeps, setEditDeps] = useState<string[]>(card.dependencies);
-
   const [descPreview, setDescPreview] = useState(false);
-  const [fbTab, setFbTab] = useState<"question" | "directive" | "issue">("question");
-  const [fbText, setFbText] = useState("");
 
   const planProject = projects.find((project) => project.id === planProjectId) ?? null;
-  const cardProject = card.projectId
-    ? projects.find((project) => project.id === card.projectId) ?? null
-    : planProject;
-
+  const cardProject = card.projectId ? projects.find((project) => project.id === card.projectId) ?? null : planProject;
   const tc = TC[card.type] || { l: card.type, c: "#10b981", bg: "rgba(16,185,129,0.10)" };
 
-  /* Start editing */
   const startEdit = useCallback(() => {
     setEditTitle(card.title);
     setEditDesc(card.description);
@@ -353,7 +568,6 @@ function DetailDrawer({
     setEditing(true);
   }, [card]);
 
-  /* Save edits */
   const saveEdit = useCallback(() => {
     if (!onEditCard) return;
     const files = editFiles
@@ -371,82 +585,55 @@ function DetailDrawer({
     setEditing(false);
   }, [onEditCard, planId, card.id, editTitle, editDesc, editType, editProjectId, editFiles, editDeps]);
 
-  /* Cancel editing */
   const cancelEdit = useCallback(() => setEditing(false), []);
 
-  /* Add feedback */
-  const handleAddFeedback = useCallback(() => {
-    if (!fbText.trim()) return;
-    onAddFeedback(card.id, fbTab, fbText.trim());
-    setFbText("");
-  }, [onAddFeedback, card.id, fbTab, fbText]);
-
-  const handleAskChat = useCallback(() => {
-    if (!fbText.trim() || !onAskChat) return;
-    onAskChat(card.id, fbTab, fbText.trim());
-    setFbText("");
-  }, [onAskChat, card.id, fbTab, fbText]);
-
-  const activeType = editing ? editType : card.type;
-
   return (
-    <div className="h-full w-full flex flex-col bg-transparent overflow-hidden relative">
-      {/* Type gradient tint */}
-      <div
-        className="absolute inset-0 pointer-events-none transition-all duration-500 ease-out blur-2xl"
-        style={{ background: TYPE_GRADIENT[activeType] || TYPE_GRADIENT.edit }}
-      />
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-transparent">
       {/* ---- Header ---- */}
-      <div className="p-3 flex items-center gap-2 border-b border-fp-border shrink-0" data-tauri-drag-region="deep" data-titlebar>
-        <Chip variant={TYPE_CHIP[card.type] || "default"} size="sm" icon={typeIcon(card.type)}>
-          {tc.l}
-        </Chip>
-
-        <div className="min-w-0 flex-1">
-          {planTitle && (
-            <div className="text-[9px] uppercase tracking-[0.14em] text-white/28 font-medium mb-0.5 truncate">
-              {planTitle}
-            </div>
+      <div className="shrink-0 border-b border-[rgba(218,220,224,0.08)] px-4 pb-3 pt-3" data-tauri-drag-region="deep" data-titlebar>
+        <div className="flex h-8 items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.5px] text-[#9aa0a6]">
+            <span style={{ color: tc.c }}>{typeIcon(editing ? editType : card.type)}</span>
+            {TC[editing ? editType : card.type]?.l ?? card.type}
+          </span>
+          {planTitle && <span className="min-w-0 truncate text-[11.5px] text-[#9aa0a6]/70">· {planTitle}</span>}
+          <span className="flex-1" />
+          {editing ? (
+            <>
+              <Button variant="ghost" size="sm" onClick={cancelEdit}>
+                Cancel
+              </Button>
+              <Button variant="accent" size="sm" icon={<CheckCircle size={12} weight="bold" />} onClick={saveEdit}>
+                Save
+              </Button>
+            </>
+          ) : (
+            !readOnly &&
+            onEditCard && (
+              <IconButton variant="ghost" size="md" icon={<PencilSimple size={14} />} label="Edit card" onClick={startEdit} />
+            )
           )}
-          <div className="text-[13px] font-semibold text-fp-text truncate">{card.title}</div>
+          <IconButton variant="ghost" size="md" icon={<X size={14} />} label="Close" onClick={onClose} />
         </div>
-
-        {/* Edit button */}
-        {!readOnly && onEditCard && !editing && (
-          <IconButton
-            variant="secondary"
-            size="sm"
-            icon={<PencilSimple size={12} weight="bold" />}
-            label="Edit card"
-            onClick={startEdit}
-          />
-        )}
-
-        {/* Close button */}
-        <IconButton variant="ghost" size="sm" icon={<X size={12} weight="bold" />} label="Close" onClick={onClose} />
+        {!editing && <div className="mt-1 select-text text-[17px] font-semibold leading-[23px] text-[#f1f3f4]">{card.title}</div>}
       </div>
+
+      {runSection}
 
       {/* ---- Scrollable content ---- */}
       <div className="flex-1 overflow-y-auto" style={{ scrollbarWidth: "none" }}>
-        {!editing && runSection}
         {editing ? (
-          /* ======== EDIT MODE — modal-style form ======== */
-          <div className="p-4 flex flex-col gap-4">
-            {/* Title */}
+          <div className="flex flex-col gap-4 border-b border-[rgba(218,220,224,0.08)] px-4 py-4">
             <div>
               <label className="fp-label">Title</label>
-              <input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} className="fp-input" />
+              <input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} className="fp-input" autoFocus />
             </div>
-
-            {/* Type — Chip selector */}
             <div>
               <label className="fp-label">Type</label>
               <TypePicker value={editType} onChange={(type) => setEditType(type as Card["type"])} />
             </div>
-
-            {/* Description */}
             <div>
-              <div className="flex items-center justify-between mb-1.5">
+              <div className="mb-1.5 flex items-center justify-between">
                 <label className="fp-label !mb-0">Description</label>
                 <SegmentedControl
                   value={descPreview ? "preview" : "edit"}
@@ -460,9 +647,9 @@ function DetailDrawer({
               {descPreview ? (
                 <div className="fp-input min-h-[100px] overflow-y-auto">
                   {editDesc.trim() ? (
-                    <Md text={editDesc} fontSize={13} color="rgba(255,255,255,0.55)" lineHeight={1.7} />
+                    <Md text={editDesc} fontSize={13} color="#dadce0" lineHeight={1.65} />
                   ) : (
-                    <span className="text-fp-dim text-xs italic">Nothing to preview</span>
+                    <span className="text-[12px] italic text-[#9aa0a6]">Nothing to preview</span>
                   )}
                 </div>
               ) : (
@@ -471,12 +658,10 @@ function DetailDrawer({
                   onChange={(e) => setEditDesc(e.target.value)}
                   rows={6}
                   placeholder="Description (markdown supported)"
-                  className="fp-input resize-y text-xs leading-relaxed"
+                  className="fp-input resize-y leading-relaxed"
                 />
               )}
             </div>
-
-            {/* Project */}
             <div>
               <label className="fp-label">Runs in</label>
               <Select
@@ -490,192 +675,84 @@ function DetailDrawer({
                     .map((project) => ({ value: project.id, label: project.name, description: project.path })),
                 ]}
               />
-              <div className="mt-1 text-[11px] text-fp-dim leading-relaxed">
+              <div className="mt-1 text-[11.5px] leading-relaxed text-[#9aa0a6]">
                 Pick another project only for multi-repo plans. Open new folders from the sidebar.
               </div>
             </div>
-
-            {/* Files */}
             <div>
               <label className="fp-label">
-                Files <span className="normal-case font-normal opacity-60">(one per line)</span>
+                Files <span className="font-normal opacity-60">(one per line)</span>
               </label>
               <textarea
                 value={editFiles}
                 onChange={(e) => setEditFiles(e.target.value)}
                 rows={4}
                 placeholder="src/main.ts&#10;src/utils.ts"
-                className="fp-input resize-y font-mono text-xs leading-relaxed"
+                className="fp-input resize-y font-mono text-[12px] leading-relaxed"
               />
             </div>
           </div>
         ) : (
-          /* ======== VIEW MODE ======== */
           <>
-            {/* Description */}
-            <div className="mt-1 p-3 border-b border-fp-border">
-              <div className="text-[10px] font-mono uppercase tracking-wider text-fp-dim mb-1.5">Description</div>
-              <div className="text-[13px] select-text cursor-text">
+            <Section>
+              <SectionLabel>Description</SectionLabel>
+              <div className="cursor-text select-text">
                 <ClampedMarkdown
                   key={card.id}
                   text={card.description || "*No description*"}
-                  lines={8}
+                  lines={7}
                   fontSize={13}
-                  color="rgba(255,255,255,0.55)"
-                  lineHeight={1.7}
+                  color="#dadce0"
+                  lineHeight={1.62}
                 />
               </div>
-            </div>
-
-            {/* Project */}
-            <div className="p-3 border-b border-fp-border">
-              <div className="text-[10px] font-mono uppercase tracking-wider text-fp-dim mb-1.5">
-                Runs in{card.projectId ? "" : " · plan's project"}
-              </div>
+            </Section>
+            <Section>
+              <SectionLabel>Runs in{card.projectId ? "" : " · plan's project"}</SectionLabel>
               {cardProject ? (
-                <div
-                  className="flex items-center gap-2 py-2 px-3 rounded-xl bg-white/[0.03] border border-white/[0.06]"
-                  title={cardProject.path}
-                >
-                  <Folders size={14} className="text-white/30 shrink-0" />
-                  <span className="text-[13px] text-white/70 shrink-0">{cardProject.name}</span>
-                  <span className="text-[12px] font-mono text-white/35 flex-1 overflow-hidden text-ellipsis whitespace-nowrap [direction:rtl] text-left">
+                <div className="group flex items-center gap-2" title={cardProject.path}>
+                  <Folders size={14} className="shrink-0 text-[#9aa0a6]" />
+                  <span className="shrink-0 text-[13px] font-medium text-[#f1f3f4]">{cardProject.name}</span>
+                  <span className="min-w-0 flex-1 truncate text-left font-mono text-[11.5px] text-[#9aa0a6] [direction:rtl]">
                     {cardProject.path}
                   </span>
-                  <button
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    icon={<Copy size={12} />}
+                    label="Copy folder path"
                     onClick={() => navigator.clipboard.writeText(cardProject.path)}
-                    aria-label="Copy folder path"
-                    className="shrink-0 text-white/20 hover:text-white/50 transition-colors bg-transparent border-none cursor-pointer p-0"
-                  >
-                    <Copy size={13} />
-                  </button>
+                    className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                  />
                 </div>
-              ) : card.projectId ? (
-                <div className="text-xs text-fp-dim italic">A project that is not on this machine</div>
               ) : (
-                <div className="text-xs text-fp-dim italic">
-                  No project yet. Choose the plan's folder from the toolbar.
+                <div className="text-[12.5px] text-[#9aa0a6]">
+                  {card.projectId ? "A project that is not on this machine." : "No project yet. Choose the plan's folder from the toolbar."}
                 </div>
               )}
-            </div>
-
-            {/* Changes */}
+            </Section>
             <ChangesSection card={card} onFileClick={onFileClick} />
-
-            {/* Feedback Section */}
-            <div className="p-3">
-              <div className="text-[10px] font-mono uppercase tracking-wider text-fp-dim mb-2">
-                Feedback
-                {feedbacks.length > 0 && <span className="ml-1.5 text-fp-dim/50">({feedbacks.length})</span>}
-              </div>
-
-              {feedbacks.length > 0 && (
-                <div className="mb-3">
-                  {feedbacks.map((fb) => (
-                    <FeedbackItem key={fb.id} fb={fb} onDelete={onDeleteFeedback} readOnly={readOnly} />
-                  ))}
-                </div>
-              )}
-
-              {!readOnly && (
-                <div className="rounded-2xl bg-white/[0.03] border border-white/[0.06] overflow-hidden">
-                  {/* Tab selector */}
-                  <div className="flex gap-1 p-1.5">
-                    {(["question", "directive", "issue"] as const).map((type) => {
-                      const active = fbTab === type;
-                      const icon =
-                        type === "question" ? (
-                          <ChatCircleDots size={13} />
-                        ) : type === "directive" ? (
-                          <Lightning size={13} />
-                        ) : (
-                          <Warning size={13} />
-                        );
-                      return (
-                        <button
-                          key={type}
-                          onClick={() => setFbTab(type)}
-                          className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-xl text-[12px] font-medium border-none cursor-pointer transition-all duration-150
-                            ${
-                              active
-                                ? "bg-white/[0.06] text-white/80"
-                                : "bg-transparent text-white/30 hover:text-white/50 hover:bg-white/[0.03]"
-                            }`}
-                        >
-                          {icon}
-                          <span className="mt-px">{FB[type].label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Input area */}
-                  <div className="px-3 pb-3">
-                    <textarea
-                      value={fbText}
-                      onChange={(e) => setFbText(e.target.value)}
-                      placeholder={`Add a ${fbTab}...`}
-                      rows={2}
-                      className="w-full bg-transparent border-none outline-none resize-none text-[13px] text-white/70 leading-relaxed placeholder:text-white/20"
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                          e.preventDefault();
-                          if (onAskChat && !e.shiftKey) handleAskChat();
-                          else handleAddFeedback();
-                        }
-                      }}
-                    />
-                    <div className="mt-1 flex items-center gap-1.5">
-                      <span className="mr-auto text-[10.5px] text-white/25">
-                        {onAskChat ? "⌘↩ ask · ⇧⌘↩ save" : "⌘↩ to save"}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleAddFeedback}
-                        disabled={!fbText.trim()}
-                        title="Keep it on the card for the agent to pick up later"
-                        className="flex h-7 items-center gap-1.5 rounded-full border-none bg-transparent px-2.5 text-[12px] font-medium text-white/55 transition-colors enabled:hover:bg-white/[0.07] enabled:hover:text-white/85 disabled:cursor-not-allowed disabled:text-white/15"
-                      >
-                        <PaperPlaneTilt size={12} />
-                        {onAskChat ? "Save" : "Send"}
-                      </button>
-                      {onAskChat && (
-                        <button
-                          type="button"
-                          onClick={handleAskChat}
-                          disabled={!fbText.trim()}
-                          title={`Send it to the plan's chat${chatAgentLabel ? ` with ${chatAgentLabel}` : ""} now`}
-                          className="flex h-7 items-center gap-1.5 rounded-full border-none bg-[#8b6cff] px-3 text-[12px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition-colors enabled:hover:bg-[#9a7dff] disabled:cursor-not-allowed disabled:bg-white/[0.06] disabled:text-white/20 disabled:shadow-none"
-                        >
-                          <ChatCircleText size={12} weight="fill" />
-                          Ask the chat
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
           </>
         )}
+
+        <FeedbackSection
+          feedbacks={feedbacks}
+          agentLabel={chatAgentLabel}
+          readOnly={readOnly}
+          onDelete={onDeleteFeedback}
+          onResolve={onResolveFeedback}
+          onResend={onResendToAgent}
+        />
+        <RunsSection card={card} />
       </div>
 
-      {/* ---- Edit mode: sticky footer ---- */}
-      {editing && (
-        <div className="px-4 py-3 shrink-0 border-t border-fp-border flex flex-col gap-2">
-          <Button
-            variant="secondary"
-            size="md"
-            icon={<CheckCircle size={12} weight="bold" />}
-            onClick={saveEdit}
-            className="w-full"
-          >
-            Save changes
-          </Button>
-          <Button variant="ghost" size="md" onClick={cancelEdit} className="w-full">
-            Cancel
-          </Button>
-        </div>
+      {!readOnly && (
+        <Composer
+          onSave={(type, text) => onAddFeedback(card.id, type, text)}
+          onSendToAgent={onSendToAgent ? (type, text) => onSendToAgent(card.id, type, text) : undefined}
+          agentLabel={chatAgentLabel}
+          chatLive={chatLive}
+        />
       )}
     </div>
   );

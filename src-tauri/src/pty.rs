@@ -362,6 +362,7 @@ pub async fn pty_spawn(
                     .find(|candidate| candidate.id == card.id)
             })
         {
+            stored.archive_run();
             stored.run = CardRun {
                 status: RunStatus::Running,
                 summary: None,
@@ -600,10 +601,12 @@ async fn reset_running_card(shared: &SharedState, info: &SessionInfo) {
         return;
     };
     if card.run.status == RunStatus::Running && card.run.session_id.as_deref() == Some(&info.id) {
-        card.run = CardRun {
-            summary: Some("Stopped from FlowPlan.".to_string()),
-            ..CardRun::default()
-        };
+        card.run.status = RunStatus::Stopped;
+        card.run.finished_at = Some(state::now_millis());
+        card.run
+            .summary
+            .get_or_insert_with(|| "Stopped from FlowPlan.".to_string());
+        card.archive_run();
         state::save_state(&s);
     }
 }

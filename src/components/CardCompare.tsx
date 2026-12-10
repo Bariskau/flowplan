@@ -133,7 +133,7 @@ function FileRow({ path, before, after, onOpen }: { path: string; before?: FileC
         </div>
       )}
       {open && (
-        <div className="border-t border-white/[0.05] bg-[#1c1d22]">
+        <div className="border-t border-white/[0.05] bg-[rgba(22,23,24,0.35)]">
           {rows.length ? (
             <div className="max-h-[320px] overflow-auto py-1.5">
               <DiffView rows={rows} language={(after ?? before)?.language} />

@@ -96,8 +96,12 @@ pub fn check_folder(raw: &str) -> Result<(), String> {
     }
     match std::fs::metadata(path) {
         Ok(meta) if meta.is_dir() => Ok(()),
-        Ok(_) => Err(format!("'{raw}' is a file, not a folder. Pass the project's root folder.")),
-        Err(_) => Err(format!("The folder '{raw}' does not exist on this machine.")),
+        Ok(_) => Err(format!(
+            "'{raw}' is a file, not a folder. Pass the project's root folder."
+        )),
+        Err(_) => Err(format!(
+            "The folder '{raw}' does not exist on this machine."
+        )),
     }
 }
 
@@ -119,6 +123,9 @@ mod tests {
         let parsed: McpSettings = serde_json::from_str(text).unwrap();
         assert_eq!(parsed.new_folder_policy, NewFolderPolicy::ExistingOnly);
         assert_eq!(parsed.default_project_id.as_deref(), Some("project_1"));
-        assert_eq!(serde_json::from_str::<McpSettings>("{}").unwrap(), McpSettings::default());
+        assert_eq!(
+            serde_json::from_str::<McpSettings>("{}").unwrap(),
+            McpSettings::default()
+        );
     }
 }

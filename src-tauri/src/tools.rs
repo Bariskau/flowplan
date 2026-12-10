@@ -668,6 +668,7 @@ impl PlannerHandler {
                 project_id: card_project,
                 legacy_repo: String::new(),
                 run: Default::default(),
+                run_history: Vec::new(),
                 files: entry.files,
                 dependencies: resolved_dependencies,
                 file_changes: {

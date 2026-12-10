@@ -90,6 +90,23 @@ export async function addFeedback(
   return r.json();
 }
 
+export async function updateFeedback(
+  id: string,
+  changes: { resolved?: boolean; sentToAgent?: boolean },
+  base = LOCAL_API_BASE,
+): Promise<void> {
+  if (shouldInvokeLocally(base)) {
+    await invoke("update_feedback", { id, resolved: changes.resolved, sentToAgent: changes.sentToAgent });
+    return;
+  }
+  const r = await fetch(`${base}/feedback/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(changes),
+  });
+  if (!r.ok) throw new Error("update feedback failed");
+}
+
 export async function deleteFeedback(id: string, base = LOCAL_API_BASE): Promise<void> {
   if (shouldInvokeLocally(base)) {
     await invoke("delete_feedback", { id });

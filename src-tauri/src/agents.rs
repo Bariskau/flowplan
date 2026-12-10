@@ -273,6 +273,7 @@ fn status_word(status: RunStatus) -> &'static str {
         RunStatus::Failed => "failed",
         RunStatus::Skipped => "skipped",
         RunStatus::NeedsReview => "needs review",
+        RunStatus::Stopped => "stopped",
     }
 }
 
@@ -340,12 +341,21 @@ pub fn first_message(state: &AppState, plan: &Plan, card: &Card, cwd: &str) -> S
     let alongside: Vec<(&Plan, &Card)> = state
         .plans
         .iter()
-        .flat_map(|other_plan| other_plan.steps.iter().map(move |other| (other_plan, other)))
+        .flat_map(|other_plan| {
+            other_plan
+                .steps
+                .iter()
+                .map(move |other| (other_plan, other))
+        })
         .filter(|(other_plan, other)| {
             other.id != card.id
                 && other.run.status == RunStatus::Running
                 && project.is_some()
-                && other.project_id.as_deref().or(other_plan.project_id.as_deref()) == project
+                && other
+                    .project_id
+                    .as_deref()
+                    .or(other_plan.project_id.as_deref())
+                    == project
         })
         .collect();
     if !alongside.is_empty() {
@@ -419,9 +429,18 @@ pub fn chat_guide(plan: &Plan, cwd: &str) -> String {
 
 /// FlowPlan's skills, for agents that load them from the workspace.
 const SKILLS: &[(&str, &str)] = &[
-    ("flowplan-run-card", include_str!("../resources/skills/run-card.md")),
-    ("flowplan-plan-task", include_str!("../resources/skills/plan-task.md")),
-    ("flowplan-feedback", include_str!("../resources/skills/feedback.md")),
+    (
+        "flowplan-run-card",
+        include_str!("../resources/skills/run-card.md"),
+    ),
+    (
+        "flowplan-plan-task",
+        include_str!("../resources/skills/plan-task.md"),
+    ),
+    (
+        "flowplan-feedback",
+        include_str!("../resources/skills/feedback.md"),
+    ),
 ];
 
 /// Writes the skills into a session folder as `.agents/skills/<name>/SKILL.md`.
@@ -483,7 +502,8 @@ fn build_launch_inner(tool: SessionTool, run: Option<CardRunRequest>) -> Result<
         SessionTool::Claude => {
             let mut server = serde_json::json!({ "type": "http", "url": MCP_URL });
             if let Some(token) = run.token {
-                server["headers"] = serde_json::json!({ "Authorization": format!("Bearer {token}") });
+                server["headers"] =
+                    serde_json::json!({ "Authorization": format!("Bearer {token}") });
             }
             let mcp = serde_json::json!({ "mcpServers": { "flowplan": server } });
             let mut args = vec![

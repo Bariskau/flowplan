@@ -2,10 +2,10 @@ mod agents;
 mod commands;
 mod execute;
 mod file_changes;
-mod projects;
-mod providers;
 mod mcp_settings;
 mod mcp_stdio;
+mod projects;
+mod providers;
 mod pty;
 mod runs;
 mod server;
@@ -105,6 +105,7 @@ fn main() {
             mcp_settings::mcp_connection_info,
             commands::add_feedback,
             commands::delete_feedback,
+            commands::update_feedback,
             commands::create_plan,
             commands::import_plan,
             commands::save_positions,

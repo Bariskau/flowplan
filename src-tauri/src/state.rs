@@ -210,6 +210,26 @@ pub struct Card {
     /// edit to the plan.
     #[serde(default)]
     pub run: CardRun,
+    /// Earlier runs, newest first, so the card keeps its record across
+    /// "Run again" and resets. Capped at RUN_HISTORY_LIMIT.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub run_history: Vec<CardRun>,
+}
+
+pub const RUN_HISTORY_LIMIT: usize = 10;
+
+impl Card {
+    /// Moves the current run into the history before a new one replaces it.
+    /// A card that never ran has nothing to keep.
+    pub fn archive_run(&mut self) {
+        if self.run.status == RunStatus::Pending && self.run.started_at.is_none() {
+            return;
+        }
+        let mut old = std::mem::take(&mut self.run);
+        old.session_id = None;
+        self.run_history.insert(0, old);
+        self.run_history.truncate(RUN_HISTORY_LIMIT);
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
@@ -223,6 +243,9 @@ pub enum RunStatus {
     Skipped,
     /// The agent exited without reporting a result; the user decides.
     NeedsReview,
+    /// Stopped by the user. Only kept in a card's run history: the card
+    /// itself goes back to pending.
+    Stopped,
 }
 
 impl RunStatus {
@@ -318,6 +341,12 @@ pub struct Feedback {
     pub owner_username: String,
     #[serde(default)]
     pub owner_avatar_seed: String,
+    /// Closed by the user: it drops into the "resolved" list.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resolved: bool,
+    /// Typed into a live agent session when it was sent, not only saved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sent_to_agent: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -1111,7 +1140,11 @@ fn merge_history_changes(
     let mut spans: HashMap<String, (Option<Card>, Option<Card>)> = HashMap::new();
     let mut other = Vec::new();
     for (index, change) in earlier.into_iter().chain(later).enumerate() {
-        let Some(card_id) = change.card_id.clone().filter(|_| change.kind != HistoryChangeKind::PlanCreated) else {
+        let Some(card_id) = change
+            .card_id
+            .clone()
+            .filter(|_| change.kind != HistoryChangeKind::PlanCreated)
+        else {
             other.push((index, change));
             continue;
         };
@@ -1134,7 +1167,12 @@ fn merge_history_changes(
 
 pub fn build_history_changes(before_plan: Option<&Plan>, after_plan: &Plan) -> Vec<HistoryChange> {
     let before_map: HashMap<&str, &Card> = before_plan
-        .map(|plan| plan.steps.iter().map(|card| (card.id.as_str(), card)).collect())
+        .map(|plan| {
+            plan.steps
+                .iter()
+                .map(|card| (card.id.as_str(), card))
+                .collect()
+        })
         .unwrap_or_default();
     let after_map = after_plan
         .steps
@@ -1354,6 +1392,7 @@ mod tests {
             project_id: None,
             legacy_repo: String::new(),
             run: Default::default(),
+            run_history: Vec::new(),
             files: Vec::new(),
             dependencies: dependencies.iter().map(|d| d.to_string()).collect(),
             file_changes: HashMap::new(),
@@ -1414,18 +1453,34 @@ mod tests {
         let without_b = plan_with(vec![card("a", &[]), card("c", &[])]);
         let with_b = plan_with(vec![card("a", &[]), card("c", &[]), card("b", &[])]);
         let restored = plan_with(vec![card("a", &[]), card("c", &["b"]), card("b", &[])]);
-        let mut history = PlanHistory { plan_id: "plan-1".into(), entries: Vec::new() };
+        let mut history = PlanHistory {
+            plan_id: "plan-1".into(),
+            entries: Vec::new(),
+        };
 
-        record_history_entry(&mut history, entry_for(&with_b, &without_b, HistorySource::Rest, "tx-del"));
-        record_history_entry(&mut history, entry_for(&without_b, &with_b, HistorySource::Undo, "tx-undo"));
-        record_history_entry(&mut history, entry_for(&with_b, &restored, HistorySource::Undo, "tx-undo"));
+        record_history_entry(
+            &mut history,
+            entry_for(&with_b, &without_b, HistorySource::Rest, "tx-del"),
+        );
+        record_history_entry(
+            &mut history,
+            entry_for(&without_b, &with_b, HistorySource::Undo, "tx-undo"),
+        );
+        record_history_entry(
+            &mut history,
+            entry_for(&with_b, &restored, HistorySource::Undo, "tx-undo"),
+        );
 
         assert_eq!(history.entries.len(), 2);
         let undo = &history.entries[1];
         assert_eq!(undo.source, HistorySource::Undo);
         assert_eq!(undo.revision, 2);
         assert_eq!(undo.snapshot.cards.len(), 3);
-        let kinds: Vec<_> = undo.changes.iter().map(|c| (c.card_id.clone().unwrap(), c.kind.clone())).collect();
+        let kinds: Vec<_> = undo
+            .changes
+            .iter()
+            .map(|c| (c.card_id.clone().unwrap(), c.kind.clone()))
+            .collect();
         assert_eq!(
             kinds,
             vec![
@@ -1440,14 +1495,26 @@ mod tests {
     fn different_transactions_stay_separate_and_noop_steps_vanish() {
         let empty = plan_with(vec![]);
         let one = plan_with(vec![card("a", &[])]);
-        let mut history = PlanHistory { plan_id: "plan-1".into(), entries: Vec::new() };
+        let mut history = PlanHistory {
+            plan_id: "plan-1".into(),
+            entries: Vec::new(),
+        };
 
-        record_history_entry(&mut history, entry_for(&empty, &one, HistorySource::Redo, "tx-1"));
-        record_history_entry(&mut history, entry_for(&empty, &one, HistorySource::Redo, "tx-2"));
+        record_history_entry(
+            &mut history,
+            entry_for(&empty, &one, HistorySource::Redo, "tx-1"),
+        );
+        record_history_entry(
+            &mut history,
+            entry_for(&empty, &one, HistorySource::Redo, "tx-2"),
+        );
         assert_eq!(history.entries.len(), 2);
 
         // Added and removed again in one transaction: nothing left to show.
-        record_history_entry(&mut history, entry_for(&one, &empty, HistorySource::Redo, "tx-2"));
+        record_history_entry(
+            &mut history,
+            entry_for(&one, &empty, HistorySource::Redo, "tx-2"),
+        );
         assert_eq!(history.entries.len(), 1);
     }
 
@@ -1526,6 +1593,30 @@ mod tests {
     }
 
     #[test]
+    fn archive_run_keeps_runs_newest_first() {
+        let mut c = card("a", &[]);
+        c.archive_run();
+        assert!(
+            c.run_history.is_empty(),
+            "a card that never ran has nothing to keep"
+        );
+        for n in 0..(RUN_HISTORY_LIMIT as u64 + 2) {
+            c.run = CardRun {
+                status: RunStatus::Done,
+                started_at: Some(n),
+                ..CardRun::default()
+            };
+            c.archive_run();
+        }
+        assert_eq!(c.run_history.len(), RUN_HISTORY_LIMIT);
+        assert_eq!(
+            c.run_history[0].started_at,
+            Some(RUN_HISTORY_LIMIT as u64 + 1)
+        );
+        assert_eq!(c.run.status, RunStatus::Pending);
+    }
+
+    #[test]
     fn orphan_feedback_is_pruned() {
         let mut state = AppState::default();
         state.plans.push(Plan {
@@ -1551,6 +1642,8 @@ mod tests {
                 owner_user_id: String::new(),
                 owner_username: String::new(),
                 owner_avatar_seed: String::new(),
+                resolved: false,
+                sent_to_agent: false,
             });
         }
         prune_orphan_feedback(&mut state);

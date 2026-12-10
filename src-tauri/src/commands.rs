@@ -111,6 +111,7 @@ fn fork_plan_snapshot(
             project_id: card.project_id.clone(),
             legacy_repo: String::new(),
             run: Default::default(),
+            run_history: Vec::new(),
             files: card.files.clone(),
             dependencies: card
                 .dependencies
@@ -189,11 +190,37 @@ pub async fn add_feedback(
         owner_user_id: owner_user_id.unwrap_or_default(),
         owner_username: owner_username.unwrap_or_default(),
         owner_avatar_seed: owner_avatar_seed.unwrap_or_default(),
+        resolved: false,
+        sent_to_agent: false,
     };
     let id = fb.id.clone();
     s.feedbacks.push(fb);
     state::save_state(&s);
     Ok(serde_json::json!({ "id": id }))
+}
+
+/// Marks feedback resolved (or open again), or as typed into a live agent.
+#[tauri::command]
+pub async fn update_feedback(
+    st: TauriState<'_, SharedState>,
+    id: String,
+    resolved: Option<bool>,
+    sent_to_agent: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let mut s = st.write().await;
+    let feedback = s
+        .feedbacks
+        .iter_mut()
+        .find(|feedback| feedback.id == id)
+        .ok_or("Feedback not found")?;
+    if let Some(resolved) = resolved {
+        feedback.resolved = resolved;
+    }
+    if let Some(sent) = sent_to_agent {
+        feedback.sent_to_agent = sent;
+    }
+    state::save_state(&s);
+    Ok(serde_json::json!({ "ok": true }))
 }
 
 #[tauri::command]
@@ -480,6 +507,7 @@ pub async fn add_card(
         project_id: card_project,
         legacy_repo: String::new(),
         run: Default::default(),
+        run_history: Vec::new(),
         files: card.files,
         dependencies: card.dependencies,
         file_changes: card.file_changes.unwrap_or_default(),

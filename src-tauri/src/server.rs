@@ -195,7 +195,10 @@ pub async fn run_server(
         .route("/api/state", get(get_state))
         .route("/api/feedback", post(add_feedback))
         .route("/api/feedback/{id}/answer", post(answer_feedback))
-        .route("/api/feedback/{id}", delete(delete_feedback))
+        .route(
+            "/api/feedback/{id}",
+            delete(delete_feedback).patch(update_feedback),
+        )
         .route("/api/plans/create", post(create_plan_rest))
         .route("/api/plans/import", post(import_plan))
         .route("/api/plans/{plan_id}/fork", post(fork_plan_rest))
@@ -252,6 +255,8 @@ async fn add_feedback(
         owner_user_id: input.owner_user_id.unwrap_or_default(),
         owner_username: input.owner_username.unwrap_or_default(),
         owner_avatar_seed: input.owner_avatar_seed.unwrap_or_default(),
+        resolved: false,
+        sent_to_agent: false,
     };
     let id = feedback.id.clone();
     state.feedbacks.push(feedback);
@@ -274,6 +279,36 @@ async fn answer_feedback(
     };
     feedback.answer = Some(input.answer);
     feedback.read = true;
+    state::save_state(&state);
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateFeedbackInput {
+    resolved: Option<bool>,
+    sent_to_agent: Option<bool>,
+}
+
+async fn update_feedback(
+    AxumState(st): AxumState<SharedState>,
+    Path(id): Path<String>,
+    Json(input): Json<UpdateFeedbackInput>,
+) -> ApiResult {
+    let mut state = st.write().await;
+    let Some(feedback) = state
+        .feedbacks
+        .iter_mut()
+        .find(|feedback| feedback.id == id)
+    else {
+        return Err(json_error(StatusCode::NOT_FOUND, "Feedback not found"));
+    };
+    if let Some(resolved) = input.resolved {
+        feedback.resolved = resolved;
+    }
+    if let Some(sent) = input.sent_to_agent {
+        feedback.sent_to_agent = sent;
+    }
     state::save_state(&state);
     Ok(Json(serde_json::json!({ "ok": true })))
 }
@@ -430,6 +465,7 @@ async fn add_card_rest(
         project_id: card_project,
         legacy_repo: String::new(),
         run: Default::default(),
+        run_history: Vec::new(),
         files: input.files,
         dependencies: input.dependencies,
         file_changes: input.file_changes.unwrap_or_default(),
@@ -631,6 +667,7 @@ async fn fork_plan_rest(
             project_id: card.project_id.clone(),
             legacy_repo: String::new(),
             run: Default::default(),
+            run_history: Vec::new(),
             files: card.files.clone(),
             dependencies: card
                 .dependencies

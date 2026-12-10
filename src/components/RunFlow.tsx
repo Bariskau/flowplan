@@ -4,7 +4,6 @@
  * Each situation that can block or surprise a run has its own answer here.
  */
 import { Sheet } from "./ui/Sheet";
-import ClampedMarkdown from "./ui/ClampedMarkdown";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Play,
@@ -616,6 +615,7 @@ export const STATUS_COPY: Record<RunStatus, { label: string; dot: string }> = {
   failed: { label: "Failed", dot: "bg-fp-danger" },
   skipped: { label: "Skipped", dot: "bg-white/40" },
   needs_review: { label: "Needs review", dot: "bg-[#f7c95c]" },
+  stopped: { label: "Stopped", dot: "bg-white/40" },
 };
 
 export function relativeTime(ms?: number | null) {
@@ -629,6 +629,8 @@ export function relativeTime(ms?: number | null) {
   return new Date(ms).toLocaleDateString();
 }
 
+/** The card's run state as one line under the drawer's title, with the one
+ *  action that state calls for and a quiet second one. */
 export function RunSection({
   card,
   planId,
@@ -648,65 +650,70 @@ export function RunSection({
   const run = card.run ?? { status: "pending" as RunStatus };
   const copy = STATUS_COPY[run.status];
   const running = run.status === "running";
-  const settled = run.status !== "pending" && !running;
-
-  // Quiet extras next to the main action, only where they mean something.
-  const extras: { label: string; status: "pending" | "done" | "failed" | "skipped" }[] = [];
-  if (run.status === "needs_review" || run.status === "failed" || run.status === "pending") extras.push({ label: "Mark done", status: "done" });
-  if (run.status === "needs_review") extras.push({ label: "Mark failed", status: "failed" });
-  if (run.status === "pending") extras.push({ label: "Skip", status: "skipped" });
-  if (settled) extras.push({ label: "Reset", status: "pending" });
   const showActions = canRun && (!planRunning || running);
+  const set = (status: "pending" | "done" | "failed" | "skipped") => () => onSetStatus(planId, card.id, status);
+
+  type Action = { label: string; onClick: () => void; icon?: ReactNode };
+  let primary: Action | null = null;
+  let secondary: Action | null = null;
+  let tone: "light" | "grey" = "light";
+  switch (run.status) {
+    case "pending":
+    case "stopped":
+      primary = { label: "Run…", onClick: onRun, icon: <Play size={9} weight="fill" /> };
+      secondary = { label: "Skip", onClick: set("skipped") };
+      break;
+    case "running":
+      primary = { label: "Watch", onClick: onRun, icon: <TerminalWindow size={12} /> };
+      tone = "grey";
+      break;
+    case "needs_review":
+      primary = { label: "Mark done", onClick: set("done") };
+      secondary = { label: "Mark failed", onClick: set("failed") };
+      break;
+    case "failed":
+      primary = { label: "Retry", onClick: onRun, icon: <Play size={9} weight="fill" /> };
+      secondary = { label: "Mark done", onClick: set("done") };
+      break;
+    case "done":
+      primary = { label: "Run again", onClick: onRun, icon: <Play size={9} weight="fill" /> };
+      secondary = { label: "Reset", onClick: set("pending") };
+      tone = "grey";
+      break;
+    case "skipped":
+      primary = { label: "Undo skip", onClick: set("pending") };
+      tone = "grey";
+      break;
+  }
 
   return (
-    <div className="mx-3 mt-3 rounded-2xl border border-white/[0.07] bg-[rgba(39,41,42,0.575)] px-3 py-2">
-      <div className="flex h-9 items-center gap-2">
+    <div className="shrink-0 border-b border-[rgba(218,220,224,0.08)] px-4 py-2.5">
+      <div className="flex min-h-8 items-center gap-2">
         <span className={`h-[7px] w-[7px] shrink-0 rounded-full ${copy.dot} ${running ? "fp-busy-dot" : ""}`} />
-        <span className="shrink-0 text-[12.5px] font-medium text-white/85">{copy.label}</span>
+        <span className="shrink-0 text-[12.5px] font-medium text-[#f1f3f4]">{copy.label}</span>
         {run.tool && run.status !== "pending" && (
-          <span className="flex min-w-0 items-center gap-1 truncate text-[11.5px] text-white/40">
+          <span className="flex min-w-0 items-center gap-1 truncate text-[11.5px] text-[#9aa0a6]">
             · {toolIcon(run.tool, 11)} {TOOL_LABEL[run.tool]}
           </span>
         )}
-        {run.status !== "pending" && (
-          <span className="shrink-0 text-[11.5px] text-white/30">· {relativeTime(run.finishedAt ?? run.startedAt)}</span>
+        {run.status !== "pending" && (run.finishedAt ?? run.startedAt) && (
+          <span className="shrink-0 text-[11.5px] text-[#9aa0a6]">· {relativeTime(run.finishedAt ?? run.startedAt)}</span>
         )}
-        {showActions && (
-          <button
-            type="button"
-            onClick={onRun}
-            className={`ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border-none px-3 text-[12px] font-medium transition-[background,transform] active:scale-[0.97] ${
-              running || settled ? "bg-white/[0.08] text-white/80 hover:bg-white/[0.13]" : "bg-white text-black hover:bg-white/90"
-            }`}
-          >
-            {running ? <TerminalWindow size={12} /> : <Play size={9} weight="fill" />}
-            {running ? "Watch" : settled ? "Run again" : "Run…"}
-          </button>
+        <span className="flex-1" />
+        {showActions && secondary && (
+          <Button variant="ghost" size="sm" onClick={secondary.onClick}>
+            {secondary.label}
+          </Button>
+        )}
+        {showActions && primary && (
+          <Button variant={tone === "light" ? "accent" : "secondary"} size="sm" icon={primary.icon} onClick={primary.onClick}>
+            {primary.label}
+          </Button>
         )}
       </div>
-      {run.summary && (
-        <div className="mb-1 mt-1 select-text">
-          <div className="mb-1 text-[11px] font-medium text-white/40">Result</div>
-          <ClampedMarkdown text={run.summary} lines={3} fontSize={12} color="rgba(255,255,255,0.62)" />
-        </div>
-      )}
       {canRun && planRunning && !running && (
-        <div className="mb-1 mt-1 text-[12px] leading-snug text-white/45">
-          {settled ? "The plan is running." : "The plan is running; this card starts in its turn."} Stop the plan run to run or change it by hand.
-        </div>
-      )}
-      {showActions && !running && extras.length > 0 && (
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 border-t border-white/[0.06] pb-0.5 pt-2">
-          {extras.map((extra) => (
-            <button
-              key={extra.label}
-              type="button"
-              onClick={() => onSetStatus(planId, card.id, extra.status)}
-              className="border-none bg-transparent p-0 text-[11.5px] text-white/40 transition-colors hover:text-white/80"
-            >
-              {extra.label}
-            </button>
-          ))}
+        <div className="mt-1 text-[12px] leading-snug text-[#9aa0a6]">
+          The plan is running; this card starts in its turn. Stop the plan run to run or change it by hand.
         </div>
       )}
     </div>

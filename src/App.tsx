@@ -1887,7 +1887,7 @@ export default function App() {
 
   // Feedback typed on a card, sent to the plan's chat as a message.
   const handleAskChat = useCallback(
-    (cardId: string, type: "question" | "directive" | "issue", text: string) => {
+    (cardId: string, type: "question" | "directive" | "issue", text: string, onFailed?: () => void) => {
       const planId = activePlanIdRef.current;
       const card = plansRef.current.find((candidate) => candidate.id === planId)?.steps.find((step) => step.id === cardId);
       if (!planId || !card) return;
@@ -1900,7 +1900,14 @@ export default function App() {
           `${lead} ${cardReference(card, plansRef.current.find((candidate) => candidate.id === planId)?.steps.map((step) => step.id))}: ${text}`,
           cardId,
         )
-        .catch((error) => showToast("Could not reach the chat", error instanceof Error ? error.message : String(error), true));
+        .catch((error) => {
+          onFailed?.();
+          showToast(
+            "Saved as a note instead",
+            `The agent could not be reached: ${error instanceof Error ? error.message : String(error)}`,
+            true,
+          );
+        });
     },
     [showToast],
   );
@@ -2551,7 +2558,41 @@ export default function App() {
   const canvasPositions = historySnapshot?.positions ?? savedPositions;
   const canvasPlanTitle = historySnapshot?.title ?? plan?.title ?? "";
   const canvasPlanId = historySnapshot?.id ?? plan?.id ?? "";
-  const handleAddFeedback = async (c: string, t: string, x: string) => {
+  // Feedback the user changed: saved, kept in the local list, and shared
+  // with the room.
+  const commitFeedbacks = (nextFeedbacks: Feedback[]) => {
+    setFeedbacks(nextFeedbacks);
+    if (plan) {
+      syncLocalSnapshotToCollab(plan.id, plan, positionsRef.current[plan.id] ?? EMPTY_PLAN_POSITIONS, feedbacksForPlan(plan, nextFeedbacks));
+    }
+  };
+
+  const patchFeedback = async (id: string, changes: { resolved?: boolean; sentToAgent?: boolean }) => {
+    try {
+      await api.updateFeedback(id, changes);
+      commitFeedbacks(feedbacksRef.current.map((feedback) => (feedback.id === id ? { ...feedback, ...changes } : feedback)));
+    } catch (error) {
+      showToast("Could not update the feedback", error instanceof Error ? error.message : String(error), true);
+    }
+  };
+
+  // Typed into the agent session now; the feedback stays on the card too, so
+  // it is not lost if the session is gone.
+  const deliverToAgent = (feedback: Pick<Feedback, "id" | "cardId" | "type" | "text">) => {
+    void patchFeedback(feedback.id, { sentToAgent: true });
+    handleAskChat(feedback.cardId, feedback.type, feedback.text, () => {
+      void patchFeedback(feedback.id, { sentToAgent: false });
+    });
+  };
+
+  const handleSendToAgent = async (c: string, t: Feedback["type"], x: string) => {
+    const id = await handleAddFeedback(c, t, x);
+    if (id) deliverToAgent({ id, cardId: c, type: t, text: x });
+  };
+
+  const handleResendToAgent = async (feedback: Feedback) => deliverToAgent(feedback);
+
+  const handleAddFeedback = async (c: string, t: string, x: string): Promise<string | null> => {
     try {
       const result = await api.addFeedback(
         c,
@@ -2574,16 +2615,13 @@ export default function App() {
         ownerAvatarSeed: profile.avatarSeed,
       };
       const nextFeedbacks = [...feedbacksRef.current, nextFeedback];
-      setFeedbacks(nextFeedbacks);
-      if (plan) {
-        syncLocalSnapshotToCollab(
-          plan.id,
-          plan,
-          positionsRef.current[plan.id] ?? EMPTY_PLAN_POSITIONS,
-          feedbacksForPlan(plan, nextFeedbacks),
-        );
-      }
-    } catch {}
+      feedbacksRef.current = nextFeedbacks;
+      commitFeedbacks(nextFeedbacks);
+      return result.id;
+    } catch (error) {
+      showToast("Could not save the feedback", error instanceof Error ? error.message : String(error), true);
+      return null;
+    }
   };
 
   const canvasReadOnly = !!historySnapshot;
@@ -2609,7 +2647,10 @@ export default function App() {
     : "Local";
 
   return (
-    <div className={`fp-shell font-sans text-fp-text ${sidebarResizing ? "cursor-col-resize select-none" : ""}`}>
+    <div
+      className={`fp-shell font-sans text-fp-text ${sidebarResizing ? "cursor-col-resize select-none" : ""}`}
+      style={{ "--fp-sidebar-w": `${sidebarCollapsed ? 0 : sidebarWidth}px` } as React.CSSProperties}
+    >
       {CUSTOM_CHROME && <WindowControls />}
       <aside
         className="fp-sidebar"
@@ -2661,10 +2702,23 @@ export default function App() {
         )}
       </aside>
 
-      <main className="fp-main">
+      <main
+        className="fp-main"
+        style={
+          {
+            "--fp-agent-w": `${api.isDesktop() && terminalOpen ? agentWidth : 0}px`,
+            // Everything lying over the canvas's right edge: agent, history, card.
+            "--fp-agent-over": `${
+              (api.isDesktop() && terminalOpen ? agentWidth : 0) +
+              (histOpen ? 320 + (histCard || oldCard ? 450 : 0) : selectedCard ? 450 : 0)
+            }px`,
+          } as React.CSSProperties
+        }
+      >
         <div className="fp-stage">
       <div className="absolute inset-0">
         {!plan ? (
+          <div className="absolute inset-y-0 right-0" style={{ left: "var(--fp-sidebar-w, 0px)" }}>
           <EmptyStart
             connected={connected}
             desktop={api.isDesktop()}
@@ -2686,6 +2740,7 @@ export default function App() {
               setTerminalOpen(true);
             }}
           />
+          </div>
         ) : (
           <div className="absolute inset-0">
             <div className="absolute inset-0">
@@ -2716,7 +2771,7 @@ export default function App() {
             />
             </div>
             {plan.steps.length === 0 && !canvasReadOnly && (
-              <div className="pointer-events-none absolute inset-0">
+              <div className="pointer-events-none absolute inset-y-0 right-0" style={{ left: "var(--fp-sidebar-w, 0px)" }}>
                 <EmptyStart
                   connected={connected}
                   desktop={api.isDesktop()}
@@ -2755,7 +2810,10 @@ export default function App() {
             className="fp-titlebar"
             data-tauri-drag-region="deep"
             data-titlebar
-            style={{ paddingLeft: sidebarCollapsed && OVERLAY_TITLEBAR ? 84 : 12 }}
+            style={{
+              paddingLeft: sidebarCollapsed ? (OVERLAY_TITLEBAR ? 84 : 12) : sidebarWidth + 12,
+              paddingRight: "calc(var(--fp-agent-over, 0px) + 12px)",
+            }}
           >
         {sidebarCollapsed && (
           <div className="fp-tool-group"><button type="button" className="fp-tool-btn" aria-label="Show sidebar" title="Show sidebar (⌘B)" onClick={toggleSidebar}>
@@ -2842,7 +2900,10 @@ export default function App() {
         </div>
 
       {histOpen && (histCard || oldCard) && (
-        <div className="fp-dock-right w-[var(--spacing-fp-drawer)]">
+        <div
+          className="fp-dock-right fp-dock-glass w-[var(--spacing-fp-drawer)]"
+          style={{ right: "calc(var(--fp-agent-w, 0px) + var(--spacing-fp-history))" }}
+        >
           <CardCompare
             before={oldCard}
             after={histCard}
@@ -2859,7 +2920,7 @@ export default function App() {
 
       {histOpen && (
         <div
-          className="fp-dock-right w-[var(--spacing-fp-history)]"
+          className="fp-dock-right fp-dock-glass w-[var(--spacing-fp-history)]"
         >
           <HistoryPanel
             entries={history}
@@ -2904,7 +2965,7 @@ export default function App() {
 
       {!histOpen && selectedCard && (
         <div
-          className="fp-dock-right w-[var(--spacing-fp-drawer)]"
+          className="fp-dock-right fp-dock-glass w-[var(--spacing-fp-drawer)]"
         >
           <DetailDrawer
             key={[
@@ -2919,8 +2980,11 @@ export default function App() {
             card={selectedCard}
             projects={projects}
             planProjectId={plan?.projectId ?? null}
-            onAskChat={canRunCards && plan && !canvasReadOnly ? handleAskChat : undefined}
-            chatAgentLabel={TOOL_LABEL[(terminals.chatTarget(plan?.id)?.info.tool as CliTool | undefined) ?? defaultAgent]}
+            onSendToAgent={canRunCards && plan && !canvasReadOnly ? (c, t, x) => void handleSendToAgent(c, t, x) : undefined}
+            onResendToAgent={canRunCards && plan && !canvasReadOnly ? (fb) => void handleResendToAgent(fb) : undefined}
+            onResolveFeedback={(id, resolved) => void patchFeedback(id, { resolved })}
+            chatLive={!!terminals.chatTarget(plan?.id, selectedCard.id)}
+            chatAgentLabel={TOOL_LABEL[(terminals.chatTarget(plan?.id, selectedCard.id)?.info.tool as CliTool | undefined) ?? defaultAgent]}
             runSection={
               plan && (canRunCards || (selectedCard.run && selectedCard.run.status !== "pending")) ? (
                 <RunSection
