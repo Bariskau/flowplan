@@ -228,14 +228,21 @@ pub async fn pty_spawn(
         return Err(format!("Folder not found: {cwd}"));
     }
 
+    // A project chat: an agent in a project with no plan yet. It plans the
+    // work, and FlowPlan links it to the plan it creates (pty_bind_plan).
+    let project_chat = card_target.is_none() && chat_plan.is_none() && plan_id.is_none() && tool != SessionTool::Shell;
     let token = card_target.as_ref().map(|_| runs::new_token());
     let chat_message = message
         .map(|text| text.chars().filter(|c| *c == '\n' || !c.is_control()).collect::<String>())
-        .filter(|text| !text.trim().is_empty() && chat_plan.is_some());
+        .filter(|text| !text.trim().is_empty() && (chat_plan.is_some() || project_chat));
     let message = card_target
         .as_ref()
         .map(|(plan, card, _)| agents::first_message(s, plan, card, &cwd));
-    let chat_guide = chat_plan.as_ref().map(|plan| agents::chat_guide(plan, &cwd));
+    let chat_guide = match &chat_plan {
+        Some(plan) => Some(agents::chat_guide(plan, &cwd)),
+        None if project_chat => Some(agents::project_chat_guide(&cwd)),
+        None => None,
+    };
     let launch = agents::build_launch(
         tool,
         match (&token, &message, &chat_guide) {
@@ -500,6 +507,28 @@ pub fn pty_write(
         .write_all(data.as_bytes())
         .and_then(|_| writer.flush())
         .map_err(|error| error.to_string())
+}
+
+/// Links a project chat to the plan it just created, so it becomes that
+/// plan's chat. A session already about a plan, or a card run, is left as is.
+#[tauri::command]
+pub fn pty_bind_plan(
+    manager: TauriState<'_, PtyManager>,
+    session_id: String,
+    plan_id: String,
+    title: String,
+) -> Result<SessionInfo, String> {
+    if manager.plan_chat(&plan_id).is_some() {
+        return Err("This plan already has a chat.".to_string());
+    }
+    let session = manager.get(&session_id)?;
+    let mut info = lock(&session.info);
+    if info.tool == SessionTool::Shell || info.card_id.is_some() || info.plan_id.is_some() {
+        return Err("Only a chat without a plan can be linked to one.".to_string());
+    }
+    info.plan_id = Some(plan_id);
+    info.title = title;
+    Ok(info.clone())
 }
 
 #[tauri::command]

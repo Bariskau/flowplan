@@ -33,6 +33,7 @@ import Toolbar from "./components/Toolbar";
 import FlowCanvas from "./components/FlowCanvas";
 import DetailDrawer from "./components/DetailDrawer";
 import CardCompare from "./components/CardCompare";
+import EmptyStart from "./components/EmptyStart";
 import { getDefaultAgent, useDefaultAgent } from "./lib/defaultAgent";
 import { cardReference } from "./lib/cardRefs";
 import HistoryPanel from "./components/HistoryPanel";
@@ -1796,6 +1797,48 @@ export default function App() {
     [planChatId],
   );
 
+  // A chat in a project with no plan yet: the agent plans the work, and the
+  // plan it creates opens here with the chat linked to it.
+  const startProjectChat = useCallback(
+    async (projectId: string, tool: CliTool) => {
+      setTerminalOpen(true);
+      try {
+        await terminals.openProjectChat(projectId, tool);
+      } catch (error) {
+        showToast(`Could not start ${TOOL_LABEL[tool]}`, error instanceof Error ? error.message : String(error), true);
+      }
+    },
+    [showToast],
+  );
+
+  const handlePlanWithAgent = useCallback(
+    async (projectId?: string | null) => {
+      // undefined: the open plan's project; null: ask for a folder.
+      const fromPlan =
+        projectId === undefined ? plansRef.current.find((candidate) => candidate.id === activePlanIdRef.current)?.projectId : null;
+      const target = projectId || fromPlan || (await chooseProjectFolder("Choose the project to plan in"));
+      if (target) await startProjectChat(target, getDefaultAgent());
+    },
+    [chooseProjectFolder, startProjectChat],
+  );
+
+  const knownPlanIdsRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const known = knownPlanIdsRef.current;
+    knownPlanIdsRef.current = new Set(plans.map((candidate) => candidate.id));
+    if (!known) return;
+    for (const created of plans.filter((candidate) => !known.has(candidate.id))) {
+      const chat = terminals.projectChat(created.projectId);
+      if (!chat) continue;
+      setActivePlanId(created.id);
+      setSelectedCardId(null);
+      terminals
+        .bindPlan(chat.info.id, created.id, created.title)
+        .then(() => showToast("Plan created", `${created.title}: the chat is now this plan's chat.`))
+        .catch(() => {});
+    }
+  }, [plans, showToast]);
+
   // Feedback typed on a card, sent to the plan's chat as a message.
   const handleAskChat = useCallback(
     (cardId: string, type: "question" | "directive" | "issue", text: string) => {
@@ -2483,6 +2526,7 @@ export default function App() {
           onTogglePin={handleTogglePin}
           onImport={importPlan}
           onNewPlan={handleNewPlan}
+          onPlanWithAgent={api.isDesktop() ? () => void handlePlanWithAgent() : undefined}
           onOpenSettings={handleOpenSettings}
           connected={connected}
           onConnectPlan={handleOpenConnectModal}
@@ -2514,11 +2558,15 @@ export default function App() {
         <div className="fp-stage">
       <div className="absolute inset-0">
         {!plan ? (
-          <div className="flex items-center justify-center h-full flex-col gap-3">
-            <div className="text-[13px] text-fp-dim text-center">
-              {connected ? "Select a plan or create a new one" : "Waiting for MCP..."}
-            </div>
-          </div>
+          <EmptyStart
+            connected={connected}
+            desktop={api.isDesktop()}
+            projects={projects}
+            defaultAgent={defaultAgent}
+            onPlanWithAgent={(projectId) => void handlePlanWithAgent(projectId)}
+            onChooseFolder={() => void handlePlanWithAgent(null)}
+            onNewPlan={(projectId) => handleNewPlan(projectId)}
+          />
         ) : (
           <div className="absolute inset-0">
             <div className="absolute inset-0">

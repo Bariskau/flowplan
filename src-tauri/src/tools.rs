@@ -370,12 +370,14 @@ fn file_change_overview(card: &Card) -> Vec<serde_json::Value> {
         .into_iter()
         .map(|path| {
             let change = &card.file_changes[path];
-            serde_json::json!({
-                "path": path,
-                "changeType": change.change_type,
-                "level": change.level(),
-                "summary": change.summary,
-            })
+            let mut json = serde_json::json!({ "path": path, "level": change.level() });
+            if change.change_type != "edit" {
+                json["changeType"] = serde_json::json!(change.change_type);
+            }
+            if !change.summary.is_empty() {
+                json["summary"] = serde_json::json!(change.summary);
+            }
+            json
         })
         .collect()
 }
@@ -439,27 +441,45 @@ fn project_path_of(projects: &[Project], project_id: Option<&str>) -> Option<Str
         .map(|project| project.path.clone())
 }
 
-/// `projectPath` is where the card's work happens: its own project if it
-/// has one, else the plan's.
+/// A card for an agent. `projectPath` appears only when the card works
+/// outside its plan's project; otherwise the plan's path applies.
 fn card_summary_json(projects: &[Project], plan: &Plan, card: &Card) -> serde_json::Value {
-    let project_path = project_path_of(
-        projects,
-        card.project_id.as_deref().or(plan.project_id.as_deref()),
-    );
-    serde_json::json!({
+    // Compact: fields at their default are left out, so a large plan fits in
+    // an agent's context. The plan's own projectPath is given once, beside
+    // the cards; a card names one only when it works elsewhere.
+    let mut json = serde_json::json!({
         "id": card.id,
         "title": card.title,
-        "description": card.description,
         "type": card.card_type.as_str(),
-        "projectPath": project_path,
-        "files": card.files,
-        "dependencies": card.dependencies,
-        "hasFileChanges": !card.file_changes.is_empty(),
-        "fileChanges": file_change_overview(card),
-        "status": card.run.status,
-        "resultSummary": card.run.summary,
-        "order": card.order,
-    })
+        "description": card.description,
+    });
+    let object = json.as_object_mut().expect("object");
+    if card.project_id.is_some() && card.project_id != plan.project_id {
+        object.insert("projectPath".into(), serde_json::json!(project_path_of(projects, card.project_id.as_deref())));
+    }
+    if !card.files.is_empty() {
+        object.insert("files".into(), serde_json::json!(card.files));
+    }
+    if !card.dependencies.is_empty() {
+        object.insert("dependencies".into(), serde_json::json!(card.dependencies));
+    }
+    if !card.file_changes.is_empty() {
+        object.insert("fileChanges".into(), serde_json::json!(file_change_overview(card)));
+    }
+    if card.run.status != RunStatus::Pending {
+        object.insert("status".into(), serde_json::json!(card.run.status));
+    }
+    if let Some(summary) = card.run.summary.as_deref().filter(|summary| !summary.is_empty()) {
+        object.insert("resultSummary".into(), serde_json::json!(summary));
+    }
+    json
+}
+
+/// A plan's cards in their order on the plan.
+fn ordered_cards(plan: &Plan) -> Vec<&Card> {
+    let mut cards: Vec<&Card> = plan.steps.iter().collect();
+    cards.sort_by_key(|card| card.order);
+    cards
 }
 
 fn tool_error(message: impl Into<String>) -> CallToolResult {
@@ -796,9 +816,8 @@ impl PlannerHandler {
         let total = plan.steps.len();
         let offset = params.offset.unwrap_or(0).min(total);
         let limit = params.limit.unwrap_or(total);
-        let cards: Vec<serde_json::Value> = plan
-            .steps
-            .iter()
+        let cards: Vec<serde_json::Value> = ordered_cards(plan)
+            .into_iter()
             .skip(offset)
             .take(limit)
             .map(|card| card_summary_json(&state.projects, plan, card))
@@ -1057,9 +1076,8 @@ impl PlannerHandler {
             ))]));
         };
 
-        let cards: Vec<serde_json::Value> = plan
-            .steps
-            .iter()
+        let cards: Vec<serde_json::Value> = ordered_cards(plan)
+            .into_iter()
             .map(|card| card_summary_json(&state.projects, plan, card))
             .collect();
         Ok(CallToolResult::success(vec![Content::text(
@@ -1374,7 +1392,16 @@ impl PlannerHandler {
         };
         let mut json = card_summary_json(&state.projects, plan, card);
         if params.include_file_changes.unwrap_or(true) {
-            json["fileChanges"] = serde_json::to_value(&card.file_changes).unwrap_or_default();
+            let mut changes = serde_json::to_value(&card.file_changes).unwrap_or_default();
+            if let Some(map) = changes.as_object_mut() {
+                for change in map.values_mut() {
+                    if let Some(change) = change.as_object_mut() {
+                        change.remove("baseHash");
+                        change.retain(|_, value| !(value.is_null() || value == "" || value.as_array().is_some_and(Vec::is_empty)));
+                    }
+                }
+            }
+            json["fileChanges"] = changes;
         }
         Ok(CallToolResult::success(vec![Content::text(
             json.to_string(),
@@ -1682,7 +1709,26 @@ impl ServerHandler for PlannerHandler {
                 .iter()
                 .find(|plan| plan.id == plan_id)
                 .ok_or_else(|| ErrorData::resource_not_found(format!("No plan with id {plan_id}. list_plans shows the ids."), None))?;
-            let text = serde_json::to_string_pretty(plan).unwrap_or_default();
+            // The same compact shape as get_plan, with each card's proposed
+            // file changes in full.
+            let cards: Vec<serde_json::Value> = ordered_cards(plan)
+                .into_iter()
+                .map(|card| {
+                    let mut json = card_summary_json(&state.projects, plan, card);
+                    if !card.file_changes.is_empty() {
+                        json["fileChanges"] = serde_json::to_value(&card.file_changes).unwrap_or_default();
+                    }
+                    json
+                })
+                .collect();
+            let text = serde_json::json!({
+                "id": plan.id,
+                "title": plan.title,
+                "description": plan.description,
+                "projectPath": project_path_of(&state.projects, plan.project_id.as_deref()),
+                "cards": cards,
+            })
+            .to_string();
             let mut contents = ResourceContents::text(text, uri.clone());
             if let ResourceContents::TextResourceContents { mime_type, .. } = &mut contents {
                 *mime_type = Some("application/json".to_string());

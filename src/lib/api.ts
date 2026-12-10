@@ -481,6 +481,11 @@ export async function ptySpawn(options: {
   return invoke<TerminalSessionInfo>("pty_spawn", { ...rest, onData: bytesChannel(onData) });
 }
 
+/** Links a project chat to the plan it created. */
+export async function ptyBindPlan(sessionId: string, planId: string, title: string): Promise<TerminalSessionInfo> {
+  return invoke<TerminalSessionInfo>("pty_bind_plan", { sessionId, planId, title });
+}
+
 export async function ptyAttach(sessionId: string, onData: (bytes: Uint8Array) => void): Promise<TerminalSessionInfo> {
   return invoke<TerminalSessionInfo>("pty_attach", { sessionId, onData: bytesChannel(onData) });
 }

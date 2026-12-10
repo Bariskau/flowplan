@@ -30,6 +30,7 @@ import {
   LinkSimple,
   PencilSimple,
   SidebarSimple,
+  ChatCircleText,
 } from "@phosphor-icons/react";
 import { OVERLAY_TITLEBAR } from "../lib/platform";
 import logoUrl from "../assets/logo.png";
@@ -50,6 +51,8 @@ interface SidebarProps {
   onImport: () => void;
   /** `projectId` undefined = the active plan's project. */
   onNewPlan: (projectId?: string | null) => void;
+  /** Starts an agent chat that plans the work; desktop only. */
+  onPlanWithAgent?: () => void;
   onOpenSettings: () => void;
   connected: boolean;
   onConnectPlan: () => void;
@@ -238,6 +241,7 @@ function Sidebar({
   onTogglePin,
   onImport,
   onNewPlan,
+  onPlanWithAgent,
   onOpenSettings,
   connected,
   onConnectPlan,
@@ -462,7 +466,10 @@ function Sidebar({
             </button>
           }
         >
-          <DropdownItem onClick={() => onNewPlan()} icon={<Plus size={14} />} label="New Plan" />
+          {onPlanWithAgent && (
+            <DropdownItem onClick={onPlanWithAgent} icon={<ChatCircleText size={14} />} label="Plan with an agent" description="Describe the work; the agent lays out the cards" />
+          )}
+          <DropdownItem onClick={() => onNewPlan()} icon={<Plus size={14} />} label="New plan by hand" />
           <DropdownItem onClick={onOpenProject} icon={<FolderOpen size={14} />} label="Open Project…" />
           <DropdownItem onClick={() => onImport()} icon={<DownloadSimple size={14} />} label="Import JSON" />
         </DropdownMenu>
@@ -487,24 +494,17 @@ function Sidebar({
 
       {/* ---- Plan list ---- */}
       <div className="flex-1 min-h-0 overflow-y-auto px-1.5" style={{ scrollbarWidth: "none" }}>
-        {plans.length === 0 && (
-          <div className="py-10 px-3 text-center flex flex-col items-center gap-3">
-            <div className="opacity-[0.15]">
-              <Logo size={36} />
-            </div>
-            <div className="text-[12px] text-white/35 leading-[1.6] max-w-[160px]">
-              {connected
-                ? 'Ask your coding agent to "create a plan and show in FlowPlan"'
-                : "Connecting to MCP server..."}
-            </div>
-          </div>
-        )}
-
-        {plans.length === 0 && projects.length === 0 && connected && (
-          <div className="px-3">
-            <Button variant="ghost" size="sm" icon={<FolderOpen size={13} />} onClick={onOpenProject} className="w-full">
-              Open project folder
-            </Button>
+        {/* With nothing at all, the canvas explains how to start; the list only says it is empty. */}
+        {plans.length === 0 && projects.length === 0 && (
+          <div className="px-3 py-8 text-center text-[12px] leading-relaxed text-white/35">
+            {connected ? "No projects yet" : "Connecting to the MCP server…"}
+            {connected && (
+              <div className="mt-3">
+                <Button variant="ghost" size="sm" icon={<FolderOpen size={13} />} onClick={onOpenProject} className="w-full">
+                  Open project folder
+                </Button>
+              </div>
+            )}
           </div>
         )}
 

@@ -162,6 +162,41 @@ class TerminalStore {
     return promise;
   }
 
+  /** A live chat in a project that has no plan yet. */
+  projectChat(projectId: string | null | undefined): TerminalEntry | null {
+    if (!projectId) return null;
+    return (
+      this.list().find(
+        (entry) =>
+          entry.info.projectId === projectId &&
+          !entry.info.planId &&
+          !entry.info.cardId &&
+          entry.info.tool !== "shell" &&
+          entry.info.exitCode == null,
+      ) ?? null
+    );
+  }
+
+  /** Opens the project's planning chat, or brings back the open one. */
+  async openProjectChat(projectId: string, tool: SessionTool, message?: string): Promise<TerminalEntry> {
+    const existing = this.projectChat(projectId);
+    if (existing) {
+      this.setActive(existing.info.id);
+      if (message) this.sendMessage(existing.info.id, message);
+      return existing;
+    }
+    return this.spawn({ tool, projectId, message: message ?? null });
+  }
+
+  /** Makes a project chat the chat of the plan it created. */
+  async bindPlan(id: string, planId: string, title: string) {
+    const entry = this.entries.get(id);
+    if (!entry) return;
+    const info = await api.ptyBindPlan(id, planId, title);
+    entry.info = { ...entry.info, ...info };
+    this.emit();
+  }
+
   /** The plan's chat: the open one, the one starting, or a new one. */
   openChat(planId: string, tool: SessionTool): Promise<TerminalEntry> {
     const existing = this.chatForPlan(planId);

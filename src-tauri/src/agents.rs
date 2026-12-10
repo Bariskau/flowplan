@@ -381,6 +381,19 @@ fn write_skills(dir: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The guide for a chat opened in a project before any plan exists.
+pub fn project_chat_guide(cwd: &str) -> String {
+    format!(
+        "{CHAT_GUIDE}\n## This conversation\n\n\
+         There is no plan yet. Project folder: {cwd}\n\n\
+         When the user describes work to do, plan it before you change code: look at the code it touches, then call \
+         create_plan with project_path \"{cwd}\", add every card with one add_cards call, and run validate_plan \
+         (flowplan://guide/planning has the details). FlowPlan opens the new plan on the user's screen and links this \
+         conversation to it, so card references from then on are about that plan. Then stop and let the user review it; \
+         run cards only when they ask. If they only want a question answered, answer it without making a plan.\n"
+    )
+}
+
 pub fn build_launch(tool: SessionTool, run: Option<CardRunRequest>) -> Result<Launch, String> {
     let mut launch = build_launch_inner(tool, run)?;
     let extra = crate::providers::launch_args(tool, &crate::providers::for_tool(tool));

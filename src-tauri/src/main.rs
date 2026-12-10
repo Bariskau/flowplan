@@ -128,6 +128,7 @@ fn main() {
             projects::check_projects,
             projects::reveal_project,
             pty::pty_spawn,
+            pty::pty_bind_plan,
             pty::pty_attach,
             pty::pty_write,
             pty::pty_resize,
