@@ -1322,3 +1322,17 @@ mark.fp-word-removed {
 @keyframes fp-busy { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.8); } }
 .fp-busy-dot { animation: fp-busy 1.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .fp-busy-dot { animation: none; } }
+
+/* Canvas: the dots under the pointer light up, then fade. */
+.fp-bright-dots {
+  --fp-mx: -500px;
+  --fp-my: -500px;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  will-change: opacity;
+  -webkit-mask-image: radial-gradient(circle 120px at var(--fp-mx) var(--fp-my), #000 0%, transparent 100%);
+  mask-image: radial-gradient(circle 120px at var(--fp-mx) var(--fp-my), #000 0%, transparent 100%);
+}
+.fp-bright-dots--on { opacity: 0.9; transition-duration: 0.25s; }
+.fp-bright-dots--slow { transition: opacity 1.1s cubic-bezier(0.32, 0.72, 0, 1); }
+@media (prefers-reduced-motion: reduce) { .fp-bright-dots { transition: none; } }

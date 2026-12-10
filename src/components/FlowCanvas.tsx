@@ -32,56 +32,65 @@ import CardNode, { type CardNodeData } from "./CardNode";
 
 /* ---- Bright dots overlay: second Background layer, same viewport math as base ---- */
 const BG_GAP = 18;
-const BG_BRIGHT_SIZE = 1.05;
+const BG_BRIGHT_SIZE = 1.15;
 
+/**
+ * The dots near the pointer light up. The glow lives in CSS variables set
+ * straight on the layer (no React render per mouse move, no blur filter over
+ * the whole canvas). Scrolling, zooming or dragging the canvas lets it fade out
+ * slowly instead of leaving a lit patch over dots that moved away.
+ */
 function BrightDotsOverlay({ containerRef }: { containerRef: React.RefObject<HTMLDivElement | null> }) {
-  const [mask, setMask] = useState<{ x: number; y: number; visible: boolean }>({
-    x: -500,
-    y: -500,
-    visible: false,
-  });
-
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    const layer = container?.querySelector<SVGElement>(".fp-bright-dots");
+    if (!container || !layer) return;
 
-    let fadeTimer: ReturnType<typeof setTimeout> | null = null;
-    let rafId: number | null = null;
+    let idleTimer = 0;
+    let frame = 0;
+    let x = 0;
+    let y = 0;
 
-    const showAt = (x: number, y: number) => {
-      setMask({ x, y, visible: true });
-      if (fadeTimer) clearTimeout(fadeTimer);
-      fadeTimer = setTimeout(() => {
-        setMask((prev) => ({ ...prev, visible: false }));
-      }, 1500);
+    const fade = (slow: boolean) => {
+      window.clearTimeout(idleTimer);
+      layer.classList.toggle("fp-bright-dots--slow", slow);
+      layer.classList.remove("fp-bright-dots--on");
     };
 
     const onMove = (event: MouseEvent) => {
-      if (rafId !== null) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        const rect = container.getBoundingClientRect();
-        showAt(event.clientX - rect.left, event.clientY - rect.top);
+      // Dragging pans the canvas under the pointer: let the glow go.
+      if (event.buttons !== 0) {
+        fade(true);
+        return;
+      }
+      const rect = container.getBoundingClientRect();
+      x = event.clientX - rect.left;
+      y = event.clientY - rect.top;
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        layer.style.setProperty("--fp-mx", `${x}px`);
+        layer.style.setProperty("--fp-my", `${y}px`);
+        layer.classList.remove("fp-bright-dots--slow");
+        layer.classList.add("fp-bright-dots--on");
       });
+      window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => fade(true), 1500);
     };
+    const onWheel = () => fade(true);
+    const onLeave = () => fade(false);
 
-    const onLeave = () => {
-      if (fadeTimer) clearTimeout(fadeTimer);
-      setMask((prev) => ({ ...prev, visible: false }));
-    };
-
-    container.addEventListener("mousemove", onMove);
+    container.addEventListener("mousemove", onMove, { passive: true });
+    container.addEventListener("wheel", onWheel, { passive: true });
     container.addEventListener("mouseleave", onLeave);
-
     return () => {
       container.removeEventListener("mousemove", onMove);
+      container.removeEventListener("wheel", onWheel);
       container.removeEventListener("mouseleave", onLeave);
-      if (fadeTimer) clearTimeout(fadeTimer);
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      window.clearTimeout(idleTimer);
+      cancelAnimationFrame(frame);
     };
   }, [containerRef]);
-
-  const maskImage = `radial-gradient(circle 120px at ${mask.x}px ${mask.y}px, rgba(0,0,0,1) 0%, rgba(0,0,0,0) 100%)`;
 
   return (
     <Background
@@ -91,14 +100,7 @@ function BrightDotsOverlay({ containerRef }: { containerRef: React.RefObject<HTM
       size={BG_BRIGHT_SIZE}
       color="#ffffff"
       bgColor="transparent"
-      className="pointer-events-none"
-      style={{
-        opacity: mask.visible ? 1 : 0,
-        transition: "opacity 0.6s ease",
-        filter: "drop-shadow(0 0 8px rgba(255,255,255,0.4))",
-        maskImage,
-        WebkitMaskImage: maskImage,
-      }}
+      className="fp-bright-dots pointer-events-none"
     />
   );
 }
