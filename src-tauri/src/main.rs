@@ -198,6 +198,9 @@ fn main() {
                                 "window.__fpPinchZoom?.({})",
                                 -delta * 200.0
                             );
+                            // evaluate_javascript needs WebKitGTK 2.40; keep the
+                            // older call so the app still runs on older distros.
+                            #[allow(deprecated)]
                             wv_ref.run_javascript(&js, None::<&gio::Cancellable>, |_| {});
                         });
                         let ps2 = prev_scale.clone();
