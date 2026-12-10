@@ -4,6 +4,7 @@ import { ArrowsClockwise, Check, X, UserCircle, Robot, UsersThree, ArrowSquareOu
 import type { CliInfo, CliTool, CollabProfile, McpConnectionInfo, McpSettings, ModelOption, Project, ProviderSettings } from "../types";
 import Select from "./ui/Select";
 import * as api from "../lib/api";
+import { setDefaultAgent, useDefaultAgent } from "../lib/defaultAgent";
 import { toolIcon } from "./TerminalPanel";
 import { CommandRow, runInShell } from "./RunFlow";
 import {
@@ -85,7 +86,7 @@ function Segmented({
   disabled,
 }: {
   value: string;
-  options: { value: string; label: string; title?: string }[];
+  options: { value: string; label: string; title?: string; disabled?: boolean }[];
   onChange: (value: string) => void;
   disabled?: boolean;
 }) {
@@ -99,10 +100,10 @@ function Segmented({
             type="button"
             role="radio"
             aria-checked={selected}
-            disabled={disabled}
+            disabled={disabled || option.disabled}
             title={option.title}
             onClick={() => onChange(option.value)}
-            className={`h-[26px] rounded-[7px] border-none px-2.5 text-[11.5px] font-medium transition-all ${
+            className={`h-[26px] rounded-[7px] disabled:opacity-35 border-none px-2.5 text-[11.5px] font-medium transition-all ${
               selected
                 ? "bg-white/[0.14] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_3px_rgba(0,0,0,0.3)]"
                 : "bg-transparent text-white/55 enabled:hover:text-white/90"
@@ -125,6 +126,25 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
       </div>
       <div className="min-w-0">{children}</div>
     </div>
+  );
+}
+
+/** Which agent Run plan and the chat button use without asking. */
+function DefaultAgentRow({ clis }: { clis: CliInfo[] }) {
+  const current = useDefaultAgent();
+  return (
+    <section className="rounded-[16px] bg-white/[0.035] px-4 py-1.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]">
+      <Row label="Default agent" hint="Used by Run plan and the chat button.">
+        <Segmented
+          value={current}
+          options={TOOLS.map((tool) => {
+            const info = clis.find((candidate) => candidate.tool === tool);
+            return { value: tool, label: info?.label ?? tool, disabled: !info?.installed, title: info?.installed ? undefined : "Not installed" };
+          })}
+          onChange={(tool) => setDefaultAgent(tool as CliTool)}
+        />
+      </Row>
+    </section>
   );
 }
 
@@ -201,42 +221,22 @@ function AgentCard({
         </div>
       ) : (
         <div className="mt-2 divide-y divide-white/[0.05]">
-          <Row label="Model" hint="Leave on Default to use the CLI's own choice.">
+          <Row label="Model" hint="The CLI's own list, with versions.">
             <div className="flex items-center gap-2">
-              <input
-                list={`models-${tool}`}
-                value={settings.model}
-                onChange={(event) => onChange({ ...settings, model: event.target.value.trim() })}
-                placeholder="Default"
-                spellCheck={false}
-                className="fp-input !h-8 !rounded-[8px] !py-0 font-mono !text-[12px]"
-              />
-              {loadingModels && <CircleNotch size={14} className="shrink-0 animate-spin text-white/35" />}
-              <datalist id={`models-${tool}`}>
-                {models.map((model) => (
-                  <option key={model.id} value={model.id}>
-                    {model.label}
-                  </option>
-                ))}
-              </datalist>
-            </div>
-            {models.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1">
-                {models.slice(0, 8).map((model) => (
-                  <button
-                    key={model.id}
-                    type="button"
-                    onClick={() => onChange({ ...settings, model: settings.model === model.id ? "" : model.id })}
-                    className={`h-6 rounded-full border-none px-2.5 text-[11px] transition-colors ${
-                      settings.model === model.id ? "bg-fp-info/25 text-white" : "bg-white/[0.06] text-white/60 hover:bg-white/[0.1] hover:text-white/90"
-                    }`}
-                    title={model.id}
-                  >
-                    {model.label}
-                  </button>
-                ))}
+              <div className="min-w-0 flex-1">
+                <Select
+                  aria-label={`${info.label} model`}
+                  value={settings.model}
+                  onChange={(model) => onChange({ ...settings, model })}
+                  options={[
+                    { value: "", label: "Default", description: "The CLI's own choice" },
+                    ...models.map((model) => ({ value: model.id, label: model.label, description: model.id })),
+                    ...(settings.model && !models.some((model) => model.id === settings.model) ? [{ value: settings.model, label: settings.model }] : []),
+                  ]}
+                />
               </div>
-            )}
+              {loadingModels && <CircleNotch size={14} className="shrink-0 animate-spin text-white/35" />}
+            </div>
           </Row>
           <Row label="Effort" hint="How long it thinks before acting.">
             <Segmented
@@ -448,6 +448,7 @@ export default function SettingsModal({ profile, onClose, onSave, onOpenTerminal
                     <CircleNotch size={14} className="animate-spin" /> Looking for installed CLIs…
                   </div>
                 )}
+                {clis && <DefaultAgentRow clis={clis} />}
                 {clis &&
                   TOOLS.map((tool) => clis.find((info) => info.tool === tool))
                     .filter((info): info is CliInfo => !!info)

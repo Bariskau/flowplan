@@ -8,9 +8,6 @@ import {
   Copy,
   Check,
   FolderOpen,
-  Sparkle,
-  Cube,
-  Planet,
   ArrowsOutSimple,
   ArrowsInSimple,
   CardsThree,
@@ -24,20 +21,13 @@ import type { Card, Project, SessionTool } from "../types";
 import { STATUS_COPY, relativeTime } from "./RunFlow";
 import DropdownMenu, { DropdownItem } from "./ui/DropdownMenu";
 import ConfirmDialog from "./ui/ConfirmDialog";
+import ProviderLogo from "./ui/ProviderLogo";
 
 const MIN_WIDTH = 380;
 
 export function toolIcon(tool: SessionTool, size = 13) {
-  switch (tool) {
-    case "claude":
-      return <Sparkle size={size} weight="fill" className="text-[#e8875b]" />;
-    case "codex":
-      return <Cube size={size} weight="fill" className="text-white/70" />;
-    case "agy":
-      return <Planet size={size} weight="fill" className="text-[#6ea8ff]" />;
-    default:
-      return <TerminalWindow size={size} className="text-white/55" />;
-  }
+  if (tool === "shell") return <TerminalWindow size={size} className="text-white/55" />;
+  return <ProviderLogo tool={tool} size={size} />;
 }
 
 export const TOOL_LABEL: Record<SessionTool, string> = {

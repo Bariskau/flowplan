@@ -17,10 +17,15 @@ import {
   TerminalWindow,
   Play,
   Stop,
+  CaretDown,
 } from "@phosphor-icons/react";
 import type { CliTool, Plan, Project, ProjectHealth } from "../types";
 import DropdownMenu, { DropdownItem, DropdownLabel, DropdownSeparator } from "./ui/DropdownMenu";
 import { toolIcon } from "./TerminalPanel";
+import { useDefaultAgent } from "../lib/defaultAgent";
+
+const AGENTS: CliTool[] = ["claude", "codex", "agy"];
+const AGENT_LABEL: Record<CliTool, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
 
 interface ToolbarProps {
   plan: Plan;
@@ -174,6 +179,7 @@ function Toolbar({
   onRevealProject,
   presence,
 }: ToolbarProps) {
+  const defaultAgent = useDefaultAgent();
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2.5" data-tauri-drag-region="deep">
       {/* Leading: where the plan lives, and its name */}
@@ -222,35 +228,79 @@ function Toolbar({
             <Stop size={11} weight="fill" className="text-[#ff6b61]" />
           </button>
         ) : (
-          <DropdownMenu
-            align="right"
-            trigger={
-              <button type="button" className="fp-tool-pill" title="Run every card in dependency order">
-                <Play size={12} weight="fill" className="text-[#30d158]" />
-                Run plan
-              </button>
-            }
-          >
-            <DropdownLabel>Execute the plan</DropdownLabel>
-            <DropdownItem icon={toolIcon("claude", 14)} label="Run with Claude Code" onClick={() => planRun.onStart("claude")} />
-            <DropdownItem icon={toolIcon("codex", 14)} label="Run with Codex" onClick={() => planRun.onStart("codex")} />
-            <DropdownItem icon={toolIcon("agy", 14)} label="Run with Antigravity" onClick={() => planRun.onStart("agy")} />
-            <DropdownSeparator />
-            <DropdownLabel>Open a chat</DropdownLabel>
-            <DropdownItem icon={toolIcon("claude", 14)} label="Chat with Claude Code" description="Click cards to add them" onClick={() => planRun.onOpenChat("claude")} />
-            <DropdownItem icon={toolIcon("codex", 14)} label="Chat with Codex" onClick={() => planRun.onOpenChat("codex")} />
-            <DropdownItem icon={toolIcon("agy", 14)} label="Chat with Antigravity" onClick={() => planRun.onOpenChat("agy")} />
-          </DropdownMenu>
+          <div className="fp-split" role="group" aria-label="Run plan">
+            <button
+              type="button"
+              className="fp-split-main"
+              onClick={() => planRun.onStart(defaultAgent)}
+              title={`Run every card in dependency order with ${AGENT_LABEL[defaultAgent]}`}
+            >
+              <Play size={12} weight="fill" className="text-[#30d158]" />
+              Run plan
+            </button>
+            <DropdownMenu
+              align="right"
+              trigger={
+                <button type="button" className="fp-split-caret" aria-label="Run plan with another agent" title="Run with…">
+                  <CaretDown size={11} weight="bold" />
+                </button>
+              }
+            >
+              <DropdownLabel>Run the plan with</DropdownLabel>
+              {AGENTS.map((tool) => (
+                <DropdownItem
+                  key={tool}
+                  icon={toolIcon(tool, 14)}
+                  label={AGENT_LABEL[tool]}
+                  description={tool === defaultAgent ? "Default" : undefined}
+                  onClick={() => planRun.onStart(tool)}
+                />
+              ))}
+            </DropdownMenu>
+          </div>
         ))}
 
       {presence}
 
-      <div className="fp-tool-group" role="toolbar" aria-label="Views">
-        {onToggleTerminal && (
-          <button type="button" className="fp-tool-btn" aria-label="Agent panel" aria-pressed={!!terminalOpen} title="Agent panel (⌘J)" onClick={onToggleTerminal}>
+      {onToggleTerminal && (
+        <div className="fp-split" role="group" aria-label="Agent chat">
+          <button
+            type="button"
+            className="fp-split-main !px-2.5"
+            aria-pressed={!!terminalOpen}
+            onClick={() => (terminalOpen || !planRun ? onToggleTerminal() : planRun.onOpenChat(defaultAgent))}
+            title={terminalOpen ? "Hide the agent panel (⌘J)" : `Chat with ${AGENT_LABEL[defaultAgent]} about this plan (⌘J)`}
+            aria-label="Agent chat"
+          >
             <TerminalWindow size={16} />
           </button>
-        )}
+          {planRun && (
+            <DropdownMenu
+              align="right"
+              trigger={
+                <button type="button" className="fp-split-caret" aria-label="Chat with another agent" title="Chat with…">
+                  <CaretDown size={11} weight="bold" />
+                </button>
+              }
+            >
+              <DropdownLabel>Chat about this plan with</DropdownLabel>
+              {AGENTS.map((tool) => (
+                <DropdownItem
+                  key={tool}
+                  icon={toolIcon(tool, 14)}
+                  label={AGENT_LABEL[tool]}
+                  description={tool === defaultAgent ? "Default" : undefined}
+                  onClick={() => planRun.onOpenChat(tool)}
+                />
+              ))}
+              <DropdownSeparator />
+              <DropdownItem icon={<TerminalWindow size={14} />} label={terminalOpen ? "Hide agent panel" : "Show agent panel"} onClick={onToggleTerminal} />
+            </DropdownMenu>
+          )}
+        </div>
+      )}
+
+      <div className="fp-tool-group" role="toolbar" aria-label="Views">
         <button type="button" className="fp-tool-btn" aria-label="History" aria-pressed={historyOpen} title="History" onClick={onToggleHistory}>
           <ClockCounterClockwise size={16} />
         </button>

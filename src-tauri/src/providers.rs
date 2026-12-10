@@ -27,7 +27,8 @@ pub type ProviderMap = HashMap<String, ProviderSettings>;
 pub struct ProviderSpec {
     pub efforts: &'static [&'static str],
     pub permission_modes: &'static [&'static str],
-    pub suggested_models: &'static [&'static str],
+    /// (id, label) offered when the CLI's own model list cannot be read.
+    pub suggested_models: &'static [(&'static str, &'static str)],
 }
 
 pub fn spec(tool: SessionTool) -> Option<ProviderSpec> {
@@ -35,7 +36,12 @@ pub fn spec(tool: SessionTool) -> Option<ProviderSpec> {
         SessionTool::Claude => Some(ProviderSpec {
             efforts: &["low", "medium", "high", "xhigh", "max"],
             permission_modes: &["manual", "acceptEdits", "auto", "plan", "bypassPermissions"],
-            suggested_models: &["fable", "opus", "sonnet", "haiku"],
+            suggested_models: &[
+                ("claude-fable-5-2", "Fable 5.2"),
+                ("claude-opus-5-5", "Opus 5.5"),
+                ("claude-sonnet-5-5", "Sonnet 5.5"),
+                ("claude-haiku-5-5", "Haiku 5.5"),
+            ],
         }),
         SessionTool::Codex => Some(ProviderSpec {
             efforts: &["minimal", "low", "medium", "high", "xhigh"],
@@ -199,44 +205,110 @@ pub struct ModelOption {
     pub label: String,
 }
 
-/// Models to offer for a CLI. Antigravity lists its own; the others take
-/// a few known aliases, and any name can still be typed in.
+/// Models Claude Code lists itself: its cached model catalog, the
+/// main models first. None when the cache is missing or unreadable.
+fn claude_catalog() -> Option<Vec<ModelOption>> {
+    let dir = dirs::home_dir()?.join(".claude/cache/model-catalog");
+    let newest = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with("-cc.json"))
+        .max_by_key(|entry| entry.metadata().and_then(|meta| meta.modified()).ok())?;
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(newest.path()).ok()?).ok()?;
+    let models = json.pointer("/catalog/config/models")?.as_array()?;
+    let mut main = Vec::new();
+    let mut more = Vec::new();
+    for model in models {
+        let (Some(id), Some(name)) = (model["id"].as_str(), model["name"].as_str()) else {
+            continue;
+        };
+        if !valid_model(id) {
+            continue;
+        }
+        let option = ModelOption {
+            id: id.to_string(),
+            label: name.to_string(),
+        };
+        if model["section"].as_str() == Some("main") {
+            main.push(option);
+        } else {
+            more.push(option);
+        }
+    }
+    main.extend(more);
+    (!main.is_empty()).then_some(main)
+}
+
+/// Models Codex lists itself: its cached model list, the visible ones in
+/// its own order.
+fn codex_catalog() -> Option<Vec<ModelOption>> {
+    let path = dirs::home_dir()?.join(".codex/models_cache.json");
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let mut models: Vec<(i64, ModelOption)> = json["models"]
+        .as_array()?
+        .iter()
+        .filter(|model| model["visibility"].as_str() == Some("list"))
+        .filter_map(|model| {
+            let id = model["slug"].as_str()?;
+            valid_model(id).then(|| {
+                (
+                    model["priority"].as_i64().unwrap_or(i64::MAX),
+                    ModelOption {
+                        id: id.to_string(),
+                        label: model["display_name"].as_str().unwrap_or(id).to_string(),
+                    },
+                )
+            })
+        })
+        .collect();
+    models.sort_by_key(|(priority, _)| *priority);
+    let models: Vec<ModelOption> = models.into_iter().map(|(_, model)| model).collect();
+    (!models.is_empty()).then_some(models)
+}
+
+/// Antigravity prints its models with `agy models`.
+fn agy_catalog() -> Option<Vec<ModelOption>> {
+    let program = agents::find_binary(SessionTool::Agy.binary())?;
+    let mut command = Command::new(program);
+    command.arg("models").env("PATH", agents::login_path());
+    let out = agents::run_with_timeout(&mut command, Duration::from_secs(8))?;
+    let models: Vec<ModelOption> = String::from_utf8_lossy(&out)
+        .lines()
+        .filter_map(|line| {
+            let (id, label) = line.split_once('\t')?;
+            valid_model(id.trim()).then(|| ModelOption {
+                id: id.trim().to_string(),
+                label: label.trim().to_string(),
+            })
+        })
+        .collect();
+    (!models.is_empty()).then_some(models)
+}
+
+/// Models to offer for a CLI, as the CLI itself lists them where it keeps
+/// a list, with their versions. Any name can still be typed in.
 #[tauri::command]
 pub async fn list_cli_models(tool: SessionTool) -> Vec<ModelOption> {
     tauri::async_runtime::spawn_blocking(move || {
-        if tool == SessionTool::Agy {
-            if let Some(program) = agents::find_binary(tool.binary()) {
-                let mut command = Command::new(program);
-                command.arg("models").env("PATH", agents::login_path());
-                if let Some(out) = agents::run_with_timeout(&mut command, Duration::from_secs(8)) {
-                    let text = String::from_utf8_lossy(&out);
-                    let models: Vec<ModelOption> = text
-                        .lines()
-                        .filter_map(|line| {
-                            let (id, label) = line.split_once('\t')?;
-                            valid_model(id.trim()).then(|| ModelOption {
-                                id: id.trim().to_string(),
-                                label: label.trim().to_string(),
-                            })
+        let listed = match tool {
+            SessionTool::Claude => claude_catalog(),
+            SessionTool::Codex => codex_catalog(),
+            SessionTool::Agy => agy_catalog(),
+            SessionTool::Shell => None,
+        };
+        listed.unwrap_or_else(|| {
+            spec(tool)
+                .map(|spec| {
+                    spec.suggested_models
+                        .iter()
+                        .map(|(id, label)| ModelOption {
+                            id: id.to_string(),
+                            label: label.to_string(),
                         })
-                        .collect();
-                    if !models.is_empty() {
-                        return models;
-                    }
-                }
-            }
-        }
-        spec(tool)
-            .map(|spec| {
-                spec.suggested_models
-                    .iter()
-                    .map(|id| ModelOption {
-                        id: id.to_string(),
-                        label: id.to_string(),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
     })
     .await
     .unwrap_or_default()
