@@ -30,12 +30,16 @@ import CardNode, { type CardNodeData } from "./CardNode";
 
 
 /* ---- Dot grid ----
-   Like Stitch: the dots keep one size and one spacing on screen whatever the
-   zoom, so the grid never thins out, crowds or vanishes. Panning moves it
-   with the canvas. The viewport is read from the store and written to CSS
-   variables (no React render while panning). A second, brighter copy of the
-   grid lights up under the pointer. */
-const GRID_GAP = 13;
+   Measured from Google Stitch's canvas: a 16-unit grid that scales with the
+   zoom, dots about 15% of the spacing, and when the spacing would drop under
+   5.5px the grid turns four times coarser (and four times finer past 22px),
+   so it never crowds or vanishes. The viewport is read from the store and
+   written to CSS variables (no React render while panning). A second,
+   brighter copy of the grid lights up under the pointer. */
+const GRID_UNIT = 16;
+const GRID_MIN = 5.5;
+const GRID_MAX = 22;
+const DOT_RATIO = 0.075; // radius / spacing
 
 function DotGrid({ containerRef }: { containerRef: React.RefObject<HTMLDivElement | null> }) {
   const store = useStoreApi();
@@ -47,12 +51,15 @@ function DotGrid({ containerRef }: { containerRef: React.RefObject<HTMLDivElemen
     if (!grid) return;
     let last = "";
     const apply = (transform: [number, number, number]) => {
-      const [x, y] = transform;
-      const gap = GRID_GAP;
-      const key = `${x}|${y}`;
+      const [x, y, zoom] = transform;
+      let gap = GRID_UNIT * zoom;
+      while (gap < GRID_MIN) gap *= 4;
+      while (gap >= GRID_MAX) gap /= 4;
+      const key = `${x}|${y}|${gap}`;
       if (key === last) return;
       last = key;
       grid.style.setProperty("--fp-grid-gap", `${gap}px`);
+      grid.style.setProperty("--fp-dot-r", `${Math.max(0.5, gap * DOT_RATIO)}px`);
       grid.style.setProperty("--fp-grid-x", `${x - gap / 2}px`);
       grid.style.setProperty("--fp-grid-y", `${y - gap / 2}px`);
     };

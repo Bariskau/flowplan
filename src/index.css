@@ -1333,15 +1333,16 @@ mark.fp-word-removed {
   inset: 0;
   pointer-events: none;
   background: #202124;
-  --fp-grid-gap: 13px;
+  --fp-grid-gap: 16px;
+  --fp-dot-r: 1.2px;
   --fp-grid-x: 0px;
   --fp-grid-y: 0px;
 }
 .fp-dots {
   position: absolute;
   inset: 0;
-  --fp-dot: rgba(255, 255, 255, 0.2);
-  background-image: radial-gradient(circle at center, var(--fp-dot) 0 0.75px, transparent 1.2px);
+  --fp-dot: rgba(255, 255, 255, 0.3);
+  background-image: radial-gradient(circle at center, var(--fp-dot) 0 var(--fp-dot-r), transparent calc(var(--fp-dot-r) + 0.6px));
   background-size: var(--fp-grid-gap) var(--fp-grid-gap);
   background-position: var(--fp-grid-x) var(--fp-grid-y);
 }
@@ -1350,7 +1351,7 @@ mark.fp-word-removed {
   --fp-dot: rgba(255, 255, 255, 0.95);
   --fp-mx: -500px;
   --fp-my: -500px;
-  background-image: radial-gradient(circle at center, var(--fp-dot) 0 0.85px, transparent 1.4px);
+  background-image: radial-gradient(circle at center, var(--fp-dot) 0 calc(var(--fp-dot-r) + 0.15px), transparent calc(var(--fp-dot-r) + 0.75px));
   opacity: 0;
   transition: opacity 0.35s ease;
   will-change: opacity;
