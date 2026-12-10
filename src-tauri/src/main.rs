@@ -42,45 +42,95 @@ fn show_dialog<R: tauri::Runtime>(app: &tauri::AppHandle<R>, title: &str, messag
     ));
 }
 
-async fn run_update_check<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
-    let updater = match app.updater() {
-        Ok(updater) => updater,
-        Err(err) => {
-            show_dialog(&app, "Error", &format!("Updater failed: {err}"));
-            return;
-        }
-    };
+/// A newer release the updater found.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInfo {
+    version: String,
+    current_version: String,
+    notes: Option<String>,
+}
 
-    let update = match updater.check().await {
+async fn find_update<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    let mut builder = app.updater_builder();
+    // Debug builds can point at a local feed to try the flow. Release builds
+    // always use the configured endpoint; the signature is checked either way.
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("FLOWPLAN_UPDATE_URL") {
+        let url = url
+            .parse()
+            .map_err(|err| format!("FLOWPLAN_UPDATE_URL: {err}"))?;
+        builder = builder
+            .endpoints(vec![url])
+            .map_err(|err| err.to_string())?;
+    }
+    let updater = builder.build().map_err(|err| err.to_string())?;
+    updater.check().await.map_err(|err| err.to_string())
+}
+
+fn update_info(update: &tauri_plugin_updater::Update) -> UpdateInfo {
+    UpdateInfo {
+        version: update.version.clone(),
+        current_version: update.current_version.clone(),
+        notes: update.body.clone().filter(|body| !body.trim().is_empty()),
+    }
+}
+
+/// Checks quietly (at launch): a newer version, or nothing when there is
+/// none or the check failed. The window asks before anything is installed.
+#[tauri::command]
+async fn check_for_update(app: tauri::AppHandle) -> Option<UpdateInfo> {
+    match find_update(&app).await {
+        Ok(Some(update)) => Some(update_info(&update)),
+        _ => None,
+    }
+}
+
+/// Downloads and installs the newest version, then restarts. Called only
+/// after the person chose to install.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    let update = find_update(&app)
+        .await?
+        .ok_or_else(|| "No update is available any more.".to_string())?;
+    update
+        .download_and_install(|_chunk_length, _content_length| {}, || {})
+        .await
+        .map_err(|err| format!("Failed to install update: {err}"))?;
+    // Running agents stop with the app; cards left running are put back
+    // for review on the next launch.
+    app.restart();
+}
+
+/// The "Check for Updates…" menu item: says so when there is nothing new,
+/// and otherwise hands the update to the window, which asks before installing.
+async fn run_update_check<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+    let update = match find_update(&app).await {
         Ok(Some(update)) => update,
         Ok(None) => {
             show_dialog(&app, "Update", "You are already using the latest version.");
             return;
         }
         Err(_) => {
-            show_dialog(&app, "Update", "No updates available right now.");
+            show_dialog(
+                &app,
+                "Update",
+                "Couldn't check for updates right now. Try again later.",
+            );
             return;
         }
     };
-
-    show_dialog(
-        &app,
-        "Update",
-        &format!(
-            "Update {} is available. Downloading and installing...",
-            update.version
-        ),
-    );
-
-    if let Err(err) = update
-        .download_and_install(|_chunk_length, _content_length| {}, || {})
-        .await
-    {
-        show_dialog(&app, "Error", &format!("Failed to install update: {err}"));
+    let Some(window) = app.get_webview_window("main") else {
         return;
-    }
-
-    app.restart();
+    };
+    let Ok(detail) = serde_json::to_string(&update_info(&update)) else {
+        return;
+    };
+    let _ = window.eval(format!(
+        "window.dispatchEvent(new CustomEvent('fp-update-available',{{detail:{detail}}}));"
+    ));
 }
 
 fn main() {
@@ -100,6 +150,8 @@ fn main() {
         .manage(pty::PtyManager::default())
         .invoke_handler(tauri::generate_handler![
             app_menu_action,
+            check_for_update,
+            install_update,
             commands::get_app_state,
             mcp_settings::get_mcp_settings,
             mcp_settings::set_mcp_settings,

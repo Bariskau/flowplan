@@ -32,6 +32,7 @@ import AvatarGroup from "./components/AvatarGroup";
 import CollabCursorLayer from "./components/CollabCursorLayer";
 import Button from "./components/ui/Button";
 import ConfirmDialog from "./components/ui/ConfirmDialog";
+import UpdateNotice from "./components/UpdateNotice";
 import TerminalPanel, { TOOL_LABEL } from "./components/TerminalPanel";
 import { CUSTOM_CHROME, OVERLAY_TITLEBAR } from "./lib/platform";
 import WindowControls from "./components/ui/WindowControls";
@@ -1168,10 +1169,12 @@ export default function App() {
         </ConfirmDialog>
       )}
 
+      {/* Bottom-right stack: the update offer, with any toast above it. */}
+      <div className="pointer-events-none fixed bottom-4 right-4 z-[1100] flex flex-col items-end gap-2">
       {toast && (
         <Sheet
           role={toast.error ? "alert" : "status"}
-          className="animate-toast fixed bottom-4 right-4 z-[1100] flex w-[320px] items-start gap-2.5 rounded-[14px] py-3 pl-3.5 pr-3"
+          className="animate-toast pointer-events-auto flex w-[320px] items-start gap-2.5 rounded-[14px] py-3 pl-3.5 pr-3"
         >
           <span className={`mt-[5px] h-2 w-2 shrink-0 rounded-full ${toast.error ? "bg-[#ff6b61]" : "bg-[#30d158]"}`} aria-hidden />
           <div className="min-w-0 flex-1">
@@ -1195,6 +1198,8 @@ export default function App() {
           </button>
         </Sheet>
       )}
+      <UpdateNotice />
+      </div>
     </div>
   );
 }
