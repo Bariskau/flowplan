@@ -42,7 +42,7 @@ export default function ConfirmDialog({ title, children, actions, cancelLabel = 
         aria-modal="true"
         aria-label={title}
         onClick={(event) => event.stopPropagation()}
-        className="fp-sheet w-[360px] max-w-[calc(100vw-48px)] rounded-[16px] p-5 animate-modal-in"
+        className="fp-sheet w-[360px] max-w-[calc(100vw-48px)] rounded-[20px] p-5 animate-modal-in"
       >
         <div className="flex items-start gap-3">
           {icon && <div className="mt-0.5 shrink-0">{icon}</div>}

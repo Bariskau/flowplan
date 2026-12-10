@@ -9,3 +9,6 @@ export const OVERLAY_TITLEBAR = IS_MAC && IS_DESKTOP;
 
 /** The page draws the whole title bar, window buttons included (no native frame): Linux and Windows. */
 export const CUSTOM_CHROME = IS_DESKTOP && !IS_MAC;
+
+/** WebKitGTK: it accepts backdrop-filter but often draws no blur, so glass needs a denser fill. */
+export const IS_LINUX = typeof navigator !== "undefined" && /Linux/i.test(navigator.platform || navigator.userAgent) && !/Android/i.test(navigator.userAgent);

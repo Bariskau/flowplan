@@ -287,7 +287,7 @@ export default function EmptyStart({
               type="submit"
               disabled={!ready}
               aria-label={agent ? `Plan with ${agent.label}` : "Plan"}
-              title={agent ? `Plan with ${agent.label} (↩)` : "Install an agent, or connect yours with MCP"}
+              title={agent ? `Plan with ${agent.label} (Enter)` : "Install an agent, or connect yours with MCP"}
               className="fp-composer-send ml-auto"
             >
               <ArrowUp size={15} weight="bold" />

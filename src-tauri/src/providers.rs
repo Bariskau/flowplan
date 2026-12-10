@@ -45,12 +45,12 @@ pub fn spec(tool: SessionTool) -> Option<ProviderSpec> {
         }),
         SessionTool::Codex => Some(ProviderSpec {
             efforts: &["minimal", "low", "medium", "high", "xhigh"],
-            permission_modes: &["untrusted", "on-request", "never"],
+            permission_modes: &["untrusted", "on-request", "never", "auto", "bypass"],
             suggested_models: &[],
         }),
         SessionTool::Agy => Some(ProviderSpec {
             efforts: &["none", "low", "medium", "high", "xhigh", "max"],
-            permission_modes: &["skip"],
+            permission_modes: &["accept-edits", "auto", "plan", "skip"],
             suggested_models: &[],
         }),
         SessionTool::Shell => None,
@@ -140,8 +140,12 @@ pub fn launch_args(tool: SessionTool, settings: &ProviderSettings) -> Vec<String
                     format!("model_reasoning_effort=\"{}\"", settings.effort),
                 ]);
             }
-            if !settings.permission_mode.is_empty() {
-                args.extend(["-a".into(), settings.permission_mode]);
+            match settings.permission_mode.as_str() {
+                "" => {}
+                // A reviewer approves inside the workspace sandbox.
+                "auto" => args.push("--approve-for-me".into()),
+                "bypass" => args.push("--dangerously-bypass-approvals-and-sandbox".into()),
+                mode => args.extend(["-a".into(), mode.to_string()]),
             }
         }
         SessionTool::Agy => {
@@ -151,8 +155,10 @@ pub fn launch_args(tool: SessionTool, settings: &ProviderSettings) -> Vec<String
             if !settings.effort.is_empty() {
                 args.extend(["--effort".into(), settings.effort]);
             }
-            if settings.permission_mode == "skip" {
-                args.push("--dangerously-skip-permissions".into());
+            match settings.permission_mode.as_str() {
+                "" => {}
+                "skip" => args.push("--dangerously-skip-permissions".into()),
+                mode => args.extend(["--mode".into(), mode.to_string()]),
             }
         }
         SessionTool::Shell => {}
@@ -355,6 +361,25 @@ mod tests {
         assert_eq!(
             launch_args(SessionTool::Codex, &codex),
             vec!["-m", "gpt-5", "-c", "model_reasoning_effort=\"low\""]
+        );
+    }
+
+    #[test]
+    fn each_cli_gets_its_own_permission_flag() {
+        let mode = |permission_mode: &str| ProviderSettings {
+            permission_mode: permission_mode.into(),
+            ..Default::default()
+        };
+        assert_eq!(launch_args(SessionTool::Codex, &mode("auto")), vec!["--approve-for-me"]);
+        assert_eq!(
+            launch_args(SessionTool::Codex, &mode("bypass")),
+            vec!["--dangerously-bypass-approvals-and-sandbox"]
+        );
+        assert_eq!(launch_args(SessionTool::Codex, &mode("never")), vec!["-a", "never"]);
+        assert_eq!(launch_args(SessionTool::Agy, &mode("auto")), vec!["--mode", "auto"]);
+        assert_eq!(
+            launch_args(SessionTool::Agy, &mode("skip")),
+            vec!["--dangerously-skip-permissions"]
         );
     }
 }

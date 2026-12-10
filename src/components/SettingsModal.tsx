@@ -56,10 +56,45 @@ const PERMISSIONS: Record<CliTool, { value: string; label: string; hint: string 
   codex: [
     { value: "untrusted", label: "Untrusted", hint: "Ask before anything but safe reads" },
     { value: "on-request", label: "On request", hint: "The model asks when it needs to" },
-    { value: "never", label: "Never ask", hint: "Never ask for approval" },
+    { value: "never", label: "Never ask", hint: "Never ask; failures go back to the model" },
+    { value: "auto", label: "Auto", hint: "A reviewer approves inside the workspace sandbox" },
+    { value: "bypass", label: "Bypass", hint: "No prompts and no sandbox. Only in a sandbox" },
   ],
-  agy: [{ value: "skip", label: "Skip prompts", hint: "Auto-approve every tool request" }],
+  agy: [
+    { value: "accept-edits", label: "Accept edits", hint: "Edit files freely, ask before commands" },
+    { value: "auto", label: "Auto", hint: "Approves safe actions on its own" },
+    { value: "plan", label: "Plan only", hint: "Read and plan, never change files" },
+    { value: "skip", label: "Skip prompts", hint: "Auto-approve every tool request" },
+  ],
 };
+
+/** One choice for every agent, each mapped to that CLI's own closest mode. */
+const PERMISSION_PRESETS: { value: string; label: string; hint: string; modes: Record<CliTool, string> }[] = [
+  { value: "default", label: "Default", hint: "Each CLI uses its own setting.", modes: { claude: "", codex: "", agy: "" } },
+  { value: "ask", label: "Ask", hint: "Each agent asks before it edits or runs commands.", modes: { claude: "manual", codex: "untrusted", agy: "" } },
+  { value: "auto", label: "Auto", hint: "Safe actions are approved for you; risky ones still ask.", modes: { claude: "auto", codex: "auto", agy: "auto" } },
+  { value: "skip", label: "Skip permissions", hint: "Nothing asks. Only on a machine or sandbox you trust.", modes: { claude: "bypassPermissions", codex: "bypass", agy: "skip" } },
+];
+
+/** Sets the permission mode of every agent at once. */
+function PermissionPresetRow({ providers, onApply }: { providers: Partial<Record<CliTool, ProviderSettings>>; onApply: (modes: Record<CliTool, string>) => void }) {
+  const current = PERMISSION_PRESETS.find((preset) => TOOLS.every((tool) => (providers[tool]?.permissionMode ?? "") === preset.modes[tool]));
+  return (
+    <Row label="Permissions" hint={current ? current.hint : "Each agent has its own mode below."}>
+      <Segmented
+        value={current?.value ?? "custom"}
+        options={[
+          ...PERMISSION_PRESETS.map((preset) => ({ value: preset.value, label: preset.label, title: preset.hint })),
+          ...(current ? [] : [{ value: "custom", label: "Custom", disabled: true }]),
+        ]}
+        onChange={(value) => {
+          const preset = PERMISSION_PRESETS.find((candidate) => candidate.value === value);
+          if (preset) onApply(preset.modes);
+        }}
+      />
+    </Row>
+  );
+}
 
 const EMPTY: ProviderSettings = { model: "", effort: "", permissionMode: "" };
 
@@ -130,10 +165,10 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
 }
 
 /** Which agent Run plan and the chat button use without asking. */
-function DefaultAgentRow({ clis }: { clis: CliInfo[] }) {
+function DefaultAgentRow({ clis, children }: { clis: CliInfo[]; children?: React.ReactNode }) {
   const current = useDefaultAgent();
   return (
-    <section className="rounded-[16px] bg-white/[0.035] px-4 py-1.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]">
+    <section className="divide-y divide-white/[0.05] rounded-[16px] bg-white/[0.035] px-4 py-1.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]">
       <Row label="Default agent" hint="Used by Run plan and the chat button.">
         <Segmented
           value={current}
@@ -144,6 +179,7 @@ function DefaultAgentRow({ clis }: { clis: CliInfo[] }) {
           onChange={(tool) => setDefaultAgent(tool as CliTool)}
         />
       </Row>
+      {children}
     </section>
   );
 }
@@ -177,8 +213,6 @@ function AgentCard({
       cancelled = true;
     };
   }, [tool, disabled]);
-
-  const permission = PERMISSIONS[tool].find((option) => option.value === settings.permissionMode);
 
   return (
     <section
@@ -245,10 +279,14 @@ function AgentCard({
               onChange={(effort) => onChange({ ...settings, effort })}
             />
           </Row>
-          <Row label="Permissions" hint={permission?.hint ?? "The CLI's own setting."}>
-            <Segmented
+          <Row label="Permissions" hint="Who approves edits and commands.">
+            <Select
+              aria-label={`${info.label} permissions`}
               value={settings.permissionMode}
-              options={[{ value: "", label: "Default" }, ...PERMISSIONS[tool].map((option) => ({ value: option.value, label: option.label, title: option.hint }))]}
+              options={[
+                { value: "", label: "Default", description: "The CLI's own setting" },
+                ...PERMISSIONS[tool].map((option) => ({ value: option.value, label: option.label, description: option.hint })),
+              ]}
               onChange={(permissionMode) => onChange({ ...settings, permissionMode })}
             />
           </Row>
@@ -448,7 +486,23 @@ export default function SettingsModal({ profile, onClose, onSave, onOpenTerminal
                     <CircleNotch size={14} className="animate-spin" /> Looking for installed CLIs…
                   </div>
                 )}
-                {clis && <DefaultAgentRow clis={clis} />}
+                {clis && (
+                  <DefaultAgentRow clis={clis}>
+                    {desktop && (
+                      <PermissionPresetRow
+                        providers={providers}
+                        onApply={(modes) => {
+                          setProviders((current) => {
+                            const next = { ...current };
+                            for (const tool of TOOLS) next[tool] = { ...(current[tool] ?? EMPTY), permissionMode: modes[tool] };
+                            return next;
+                          });
+                          setProvidersDirty((current) => new Set([...current, ...TOOLS]));
+                        }}
+                      />
+                    )}
+                  </DefaultAgentRow>
+                )}
                 {clis &&
                   TOOLS.map((tool) => clis.find((info) => info.tool === tool))
                     .filter((info): info is CliInfo => !!info)

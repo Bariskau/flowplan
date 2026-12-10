@@ -5,7 +5,7 @@ interface SheetProps extends Omit<HTMLAttributes<HTMLDivElement>, "className"> {
   className?: string;
 }
 
-/** The surface of a modal, a context menu or a toast: a plain, solid card. */
+/** The surface of a modal, a context menu or a toast: a glass card. */
 export function Sheet({ children, className = "", ...rest }: SheetProps) {
   return (
     <div className={`fp-sheet text-white ${className}`} {...rest}>

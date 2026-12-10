@@ -590,7 +590,7 @@ footer{border-top:1px solid var(--line);margin-top:20px}
     <section class="sec" id="feedback" data-t="Feedback">
       <div class="step"><b>8</b>Steer</div>
       <h2>Questions, directives and issues stay on the card</h2>
-      <p>Open a card to leave feedback of three kinds. <strong>Save</strong> keeps it on the card for the agent to pick up later. <strong>Ask the chat</strong> sends it to the plan's chat now. <kbd>⌘↩</kbd> asks, <kbd>⇧⌘↩</kbd> saves.</p>
+      <p>Open a card to leave feedback of three kinds. <strong>Save</strong> keeps it on the card for the agent to pick up later. <strong>Send to agent</strong> sends it to the plan's chat now. <kbd>↩</kbd> saves, <kbd>⌘↩</kbd> sends. Mark an item <strong>Resolve</strong>d once it's handled.</p>
       <div class="two">
         <figure class="shot drawer"><img src="shots/drawer.png" alt="The card drawer: run status, description, changes and feedback" loading="lazy" decoding="async"></figure>
         <div class="prose" style="margin-top:-14px">
@@ -601,7 +601,7 @@ footer{border-top:1px solid var(--line);margin-top:20px}
             <li>Agents read pending feedback with <code>get_all_feedback</code> before they run a card.</li>
             <li>The card's footer shows how many items are open, with <svg width="11" height="11" style="vertical-align:-1px;color:var(--sec)"><use href="#i-chat"/></svg>.</li>
           </ul>
-          <div class="cb2"><div class="bar">Sent to the chat</div><pre>An issue with Passkey sign-in › Offer passkeys on the login form:
+          <div class="cb2"><div class="bar">Sent to the agent</div><pre>An issue with Passkey sign-in › Offer passkeys on the login form:
 The diff drops autoFocus from the email field.</pre></div>
         </div>
       </div>

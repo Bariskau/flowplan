@@ -20,7 +20,7 @@ export default function Modal({ title, subtitle, onClose, footer, width = 440, c
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="flex max-h-[min(720px,calc(100vh-64px))] flex-col overflow-hidden rounded-[18px] animate-modal-in"
+        className="flex max-h-[min(720px,calc(100vh-64px))] flex-col overflow-hidden rounded-[24px] animate-modal-in"
         style={{ width: `min(${width}px, calc(100vw - 48px))` }}
         onClick={(event) => event.stopPropagation()}
       >
@@ -35,7 +35,7 @@ export default function Modal({ title, subtitle, onClose, footer, width = 440, c
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-5 pt-1 [scrollbar-width:thin]">{children}</div>
         {footer && (
-          <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-white/[0.06] bg-black/[0.12] px-6 py-3.5">{footer}</footer>
+          <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-[rgba(218,220,224,0.08)] bg-black/[0.08] px-6 py-3.5">{footer}</footer>
         )}
       </Sheet>
     </div>

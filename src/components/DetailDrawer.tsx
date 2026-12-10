@@ -12,6 +12,8 @@ import {
   CaretDown,
   CaretRight,
   ArrowUp,
+  ArrowElbowDownLeft,
+  Command,
 } from "@phosphor-icons/react";
 import { TC, FB } from "../lib/theme";
 import { Md } from "../lib/markdown";
@@ -24,6 +26,7 @@ import SegmentedControl from "./ui/SegmentedControl";
 import Avatar from "./ui/Avatar";
 import Select from "./ui/Select";
 import { STATUS_COPY, relativeTime } from "./RunFlow";
+import { IS_MAC } from "../lib/platform";
 import { toolIcon, TOOL_LABEL } from "./TerminalPanel";
 
 type FeedbackKind = "question" | "directive" | "issue";
@@ -79,11 +82,16 @@ function Section({ children, last }: { children: React.ReactNode; last?: boolean
 
 function Kbd({ children }: { children: React.ReactNode }) {
   return (
-    <span className="rounded-[5px] border border-[rgba(218,220,224,0.18)] px-1 text-[10.5px] font-medium text-[#bdc1c6]">
+    <span className="inline-flex h-[17px] items-center gap-0.5 rounded-[5px] border border-[rgba(218,220,224,0.18)] px-1 text-[10.5px] font-medium leading-none text-[#bdc1c6]">
       {children}
     </span>
   );
 }
+
+/* Drawn, not typed: "↩" turns into an emoji on Linux. */
+const ReturnKey = () => <ArrowElbowDownLeft size={10} weight="bold" aria-label="Enter" />;
+const ModKey = () => (IS_MAC ? <Command size={10} weight="bold" aria-label="Command" /> : <span>Ctrl</span>);
+const MOD_NAME = IS_MAC ? "⌘" : "Ctrl+";
 
 /* ---- Changes list ---- */
 const CHANGE_MARK: Record<string, { letter: string; label: string }> = {
@@ -489,7 +497,7 @@ function Composer({
             ))}
           </div>
           <span className="flex-1" />
-          <Button variant={onSendToAgent ? "ghost" : "accent"} size="sm" onClick={save} disabled={empty} title="Keep it on the card (↩)">
+          <Button variant={onSendToAgent ? "ghost" : "accent"} size="sm" onClick={save} disabled={empty} title="Keep it on the card (Enter)">
             Save
           </Button>
           {onSendToAgent && (
@@ -499,7 +507,7 @@ function Composer({
               icon={<ArrowUp size={12} weight="bold" />}
               onClick={send}
               disabled={empty}
-              title={`Send to ${agentLabel} now (⌘↩)`}
+              title={`Send to ${agentLabel} now (${MOD_NAME}Enter)`}
             >
               Send to agent
             </Button>
@@ -512,11 +520,22 @@ function Composer({
             <span className={`h-1.5 w-1.5 rounded-full ${chatLive ? "bg-[#0bd972]" : "bg-[#9aa0a6]/60"}`} />
             <span className="truncate">{chatLive ? `${agentLabel} is open` : `Opens a chat with ${agentLabel}`}</span>
             <span className="flex-1" />
-            <Kbd>↩</Kbd> save <Kbd>⌘↩</Kbd> agent
+            <Kbd>
+              <ReturnKey />
+            </Kbd>{" "}
+            save{" "}
+            <Kbd>
+              <ModKey />
+              <ReturnKey />
+            </Kbd>{" "}
+            agent
           </>
         ) : (
           <span>
-            <Kbd>↩</Kbd> saves it on the card · the agent reads it on its next run
+            <Kbd>
+              <ReturnKey />
+            </Kbd>{" "}
+            saves it on the card · the agent reads it on its next run
           </span>
         )}
       </div>
