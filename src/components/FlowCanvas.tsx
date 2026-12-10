@@ -30,14 +30,12 @@ import CardNode, { type CardNodeData } from "./CardNode";
 
 
 /* ---- Dot grid ----
-   Dots keep one size on screen whatever the zoom, like Figma or Stitch: the
-   grid spacing follows the zoom, and when it gets too dense it doubles, so
-   the grid never turns to mush or vanishes when zoomed out. The viewport is
-   read from the store and written to CSS variables (no React render while
-   panning). A second, brighter copy of the grid lights up under the pointer. */
-const GRID_GAP = 16;
-const MIN_SCREEN_GAP = 9;
-const MAX_SCREEN_GAP = 18;
+   Like Stitch: the dots keep one size and one spacing on screen whatever the
+   zoom, so the grid never thins out, crowds or vanishes. Panning moves it
+   with the canvas. The viewport is read from the store and written to CSS
+   variables (no React render while panning). A second, brighter copy of the
+   grid lights up under the pointer. */
+const GRID_GAP = 13;
 
 function DotGrid({ containerRef }: { containerRef: React.RefObject<HTMLDivElement | null> }) {
   const store = useStoreApi();
@@ -49,11 +47,9 @@ function DotGrid({ containerRef }: { containerRef: React.RefObject<HTMLDivElemen
     if (!grid) return;
     let last = "";
     const apply = (transform: [number, number, number]) => {
-      const [x, y, zoom] = transform;
-      let gap = GRID_GAP * zoom;
-      while (gap < MIN_SCREEN_GAP) gap *= 2;
-      while (gap > MAX_SCREEN_GAP) gap /= 2;
-      const key = `${x}|${y}|${gap}`;
+      const [x, y] = transform;
+      const gap = GRID_GAP;
+      const key = `${x}|${y}`;
       if (key === last) return;
       last = key;
       grid.style.setProperty("--fp-grid-gap", `${gap}px`);

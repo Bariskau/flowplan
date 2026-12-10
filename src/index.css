@@ -1333,15 +1333,15 @@ mark.fp-word-removed {
   inset: 0;
   pointer-events: none;
   background: #202124;
-  --fp-grid-gap: 18px;
+  --fp-grid-gap: 13px;
   --fp-grid-x: 0px;
   --fp-grid-y: 0px;
 }
 .fp-dots {
   position: absolute;
   inset: 0;
-  --fp-dot: rgba(255, 255, 255, 0.16);
-  background-image: radial-gradient(circle at center, var(--fp-dot) 0 0.7px, transparent 1.15px);
+  --fp-dot: rgba(255, 255, 255, 0.2);
+  background-image: radial-gradient(circle at center, var(--fp-dot) 0 0.75px, transparent 1.2px);
   background-size: var(--fp-grid-gap) var(--fp-grid-gap);
   background-position: var(--fp-grid-x) var(--fp-grid-y);
 }
