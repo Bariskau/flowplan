@@ -130,7 +130,6 @@ function RunSheet({
   onCancel,
   onRun,
   onRunDependency,
-  onOpenShell,
   onRunCommand,
 }: {
   state: DialogState;
@@ -141,7 +140,6 @@ function RunSheet({
   onCancel: () => void;
   onRun: (tool: CliTool, remember: boolean) => void;
   onRunDependency: (cardId: string) => void;
-  onOpenShell: () => void;
   onRunCommand: (command: string) => void;
 }) {
   const { preflight } = state;
@@ -343,14 +341,7 @@ function RunSheet({
               {(preflight.dirtyFiles ?? 0) > 0 && (
                 <Notice tone="warn" icon={<GitBranch size={12} />}>
                   {preflight.dirtyFiles} uncommitted {preflight.dirtyFiles === 1 ? "file" : "files"} in this folder. The
-                  agent's changes will mix with them; commit or stash first to keep them apart.{" "}
-                  <button
-                    type="button"
-                    onClick={onOpenShell}
-                    className="border-none bg-transparent p-0 font-medium text-[#ffe2a3] underline decoration-white/20 underline-offset-2 hover:decoration-current"
-                  >
-                    Open a shell
-                  </button>
+                  agent's changes will mix with them; commit or stash first to keep them apart.
                 </Notice>
               )}
               {!preflight.isGitRepo && (
@@ -541,14 +532,6 @@ export function useRunFlow(options: RunFlowOptions) {
           onRunDependency={(dependencyId) => {
             setDialog(null);
             void requestRun(dialog.planId, dependencyId);
-          }}
-          onOpenShell={() => {
-            const projectId = dialog.preflight.projectId ?? null;
-            setDialog(null);
-            void terminals
-              .spawn({ tool: "shell", projectId })
-              .then(() => optionsRef.current.openTerminal())
-              .catch((error) => optionsRef.current.notify("Could not open a terminal", String(error), true));
           }}
           onRunCommand={(command) => void runCommand(command, dialog.preflight.projectId ?? null)}
         />
