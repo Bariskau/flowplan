@@ -1133,9 +1133,9 @@ fn merge_history_changes(
 }
 
 pub fn build_history_changes(before_plan: Option<&Plan>, after_plan: &Plan) -> Vec<HistoryChange> {
-    let before_map = before_plan
+    let before_map: HashMap<&str, &Card> = before_plan
         .map(|plan| plan.steps.iter().map(|card| (card.id.as_str(), card)).collect())
-        .unwrap_or_else(HashMap::new);
+        .unwrap_or_default();
     let after_map = after_plan
         .steps
         .iter()
