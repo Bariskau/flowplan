@@ -406,7 +406,10 @@ fn resolve_plan_project(
         return if projects.iter().any(|project| project.id == id) {
             Ok(Some(id.to_string()))
         } else {
-            Err(format!("No project with id '{id}'. {}.", known_projects(projects)))
+            Err(format!(
+                "No project with id '{id}'. {}.",
+                known_projects(projects)
+            ))
         };
     }
     if let Some(path) = project_path.map(str::trim).filter(|path| !path.is_empty()) {
@@ -455,7 +458,10 @@ fn card_summary_json(projects: &[Project], plan: &Plan, card: &Card) -> serde_js
     });
     let object = json.as_object_mut().expect("object");
     if card.project_id.is_some() && card.project_id != plan.project_id {
-        object.insert("projectPath".into(), serde_json::json!(project_path_of(projects, card.project_id.as_deref())));
+        object.insert(
+            "projectPath".into(),
+            serde_json::json!(project_path_of(projects, card.project_id.as_deref())),
+        );
     }
     if !card.files.is_empty() {
         object.insert("files".into(), serde_json::json!(card.files));
@@ -464,12 +470,20 @@ fn card_summary_json(projects: &[Project], plan: &Plan, card: &Card) -> serde_js
         object.insert("dependencies".into(), serde_json::json!(card.dependencies));
     }
     if !card.file_changes.is_empty() {
-        object.insert("fileChanges".into(), serde_json::json!(file_change_overview(card)));
+        object.insert(
+            "fileChanges".into(),
+            serde_json::json!(file_change_overview(card)),
+        );
     }
     if card.run.status != RunStatus::Pending {
         object.insert("status".into(), serde_json::json!(card.run.status));
     }
-    if let Some(summary) = card.run.summary.as_deref().filter(|summary| !summary.is_empty()) {
+    if let Some(summary) = card
+        .run
+        .summary
+        .as_deref()
+        .filter(|summary| !summary.is_empty())
+    {
         object.insert("resultSummary".into(), serde_json::json!(summary));
     }
     json
@@ -528,7 +542,7 @@ fn resolve_run_target(
         Caller::Expired => Err(tool_error(
             "This FlowPlan session has ended (its terminal was closed), so it can no longer change card status.",
         )),
-        Caller::Anonymous => match (plan_id, card_id) {
+        Caller::Anonymous | Caller::Chat(_) => match (plan_id, card_id) {
             (Some(plan_id), Some(card_id)) => Ok((plan_id, card_id, None)),
             _ => Err(tool_error(
                 "Pass plan_id and card_id. (They are only optional in sessions FlowPlan started from its Run button.)",
@@ -563,60 +577,17 @@ impl PlannerHandler {
     async fn create_plan(
         &self,
         Parameters(params): Parameters<CreatePlanParams>,
+        ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        let mut state = self.state.write().await;
-        let project_id = match resolve_plan_project(
-            &mut state.projects,
-            params.project_id.as_deref(),
-            params.project_path.as_deref(),
-            &crate::mcp_settings::load(),
-        ) {
-            Ok(id) => id,
-            Err(message) => return Ok(CallToolResult::error(vec![Content::text(message)])),
+        let created_by = match ctx
+            .extensions
+            .get::<http::request::Parts>()
+            .map(|parts| runs::caller_from_headers(&parts.headers))
+        {
+            Some(Caller::Chat(session_id)) => Some(session_id),
+            _ => None,
         };
-        let plan = Plan {
-            id: state::gen_id("plan"),
-            title: params.title,
-            icon: params.icon,
-            description: params.description,
-            steps: Vec::new(),
-            created_at: state::now_millis(),
-            pinned: false,
-            project_id,
-        };
-        let plan_id = plan.id.clone();
-        state.plans.insert(0, plan.clone());
-        state::save_state(&state);
-        state::append_history_entry(
-            &plan,
-            state.positions.get(&plan_id),
-            HistoryActor::Agent,
-            Some("MCP".to_string()),
-            None,
-            HistorySource::Mcp,
-            None,
-            vec![HistoryChange {
-                kind: HistoryChangeKind::PlanCreated,
-                card_id: None,
-                title: Some(plan.title.clone()),
-                changed_fields: Vec::new(),
-                dependencies_added: Vec::new(),
-                dependencies_removed: Vec::new(),
-                files_added: Vec::new(),
-                files_removed: Vec::new(),
-                file_changes_updated: Vec::new(),
-                before: None,
-                after: None,
-            }],
-            Some("Created plan".to_string()),
-        );
-        Ok(CallToolResult::success(vec![Content::text(
-            serde_json::json!({
-                "planId": plan_id,
-                "projectPath": state::project_path(&state, plan.project_id.as_deref()),
-            })
-            .to_string(),
-        )]))
+        self.create_plan_as(params, created_by).await
     }
 
     #[tool(description = "Add one or more cards to an existing plan.")]
@@ -1041,7 +1012,9 @@ impl PlannerHandler {
                 params.plan_id
             ))]));
         };
-        Ok(CallToolResult::success(vec![Content::text(validate(plan).to_string())]))
+        Ok(CallToolResult::success(vec![Content::text(
+            validate(plan).to_string(),
+        )]))
     }
 
     #[tool(
@@ -1422,7 +1395,11 @@ impl PlannerHandler {
                 for change in map.values_mut() {
                     if let Some(change) = change.as_object_mut() {
                         change.remove("baseHash");
-                        change.retain(|_, value| !(value.is_null() || value == "" || value.as_array().is_some_and(Vec::is_empty)));
+                        change.retain(|_, value| {
+                            !(value.is_null()
+                                || value == ""
+                                || value.as_array().is_some_and(Vec::is_empty))
+                        });
                     }
                 }
             }
@@ -1510,7 +1487,16 @@ fn validate(plan: &Plan) -> serde_json::Value {
     let deps: Map<&str, Vec<&str>> = plan
         .steps
         .iter()
-        .map(|card| (card.id.as_str(), card.dependencies.iter().map(String::as_str).filter(|id| ids.contains(id)).collect()))
+        .map(|card| {
+            (
+                card.id.as_str(),
+                card.dependencies
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|id| ids.contains(id))
+                    .collect(),
+            )
+        })
         .collect();
     let ancestors = |start: &str| {
         let mut seen = HashSet::new();
@@ -1539,7 +1525,11 @@ fn validate(plan: &Plan) -> serde_json::Value {
     }
 
     if plan.steps.len() > 1 {
-        let depended: HashSet<&str> = plan.steps.iter().flat_map(|card| card.dependencies.iter().map(String::as_str)).collect();
+        let depended: HashSet<&str> = plan
+            .steps
+            .iter()
+            .flat_map(|card| card.dependencies.iter().map(String::as_str))
+            .collect();
         for card in &plan.steps {
             if card.dependencies.is_empty() && !depended.contains(card.id.as_str()) {
                 problems.push(serde_json::json!({
@@ -1555,10 +1545,16 @@ fn validate(plan: &Plan) -> serde_json::Value {
     let mut by_file: Map<&str, Vec<&str>> = Map::new();
     for card in &plan.steps {
         for path in card.file_changes.keys() {
-            by_file.entry(path.as_str()).or_default().push(card.id.as_str());
+            by_file
+                .entry(path.as_str())
+                .or_default()
+                .push(card.id.as_str());
         }
     }
-    let mut files: Vec<_> = by_file.into_iter().filter(|(_, cards)| cards.len() > 1).collect();
+    let mut files: Vec<_> = by_file
+        .into_iter()
+        .filter(|(_, cards)| cards.len() > 1)
+        .collect();
     files.sort();
     for (path, cards) in files {
         for (index, a) in cards.iter().enumerate() {
@@ -1575,7 +1571,11 @@ fn validate(plan: &Plan) -> serde_json::Value {
     }
 
     let (mut intent, mut with_code) = (0, 0);
-    for change in plan.steps.iter().flat_map(|card| card.file_changes.values()) {
+    for change in plan
+        .steps
+        .iter()
+        .flat_map(|card| card.file_changes.values())
+    {
         if change.content.is_empty() && change.hunks.is_empty() {
             intent += 1;
         } else {
@@ -1659,7 +1659,13 @@ const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
 pub const INSTRUCTIONS: &str = include_str!("../resources/guide/instructions.md");
 
 fn prompt_text(name: &str, args: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
-    let arg = |key: &str| args.get(key).and_then(|value| value.as_str()).unwrap_or("").trim().to_string();
+    let arg = |key: &str| {
+        args.get(key)
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
     match name {
         "plan_task" => Some(format!(
             "Plan this task in FlowPlan: {goal}\n\n             Read flowplan://guide/planning and flowplan://example/plan first. Look at the code the task touches so the cards name real files and functions.              Then call create_plan with project_path set to the current working directory, add all cards with one add_cards call (file changes at intent level),              and run validate_plan until it reports no problems you can fix. Stop there and tell me the plan is ready; do not run any cards.",
@@ -1697,7 +1703,9 @@ impl ServerHandler for PlannerHandler {
         _request: Option<rmcp::model::PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<rmcp::model::ListResourcesResult, ErrorData> {
-        Ok(rmcp::model::ListResourcesResult::with_all_items(guide_resources()))
+        Ok(rmcp::model::ListResourcesResult::with_all_items(
+            guide_resources(),
+        ))
     }
 
     async fn list_resource_templates(
@@ -1706,12 +1714,14 @@ impl ServerHandler for PlannerHandler {
         _context: RequestContext<RoleServer>,
     ) -> Result<rmcp::model::ListResourceTemplatesResult, ErrorData> {
         use rmcp::model::{AnnotateAble, RawResourceTemplate};
-        Ok(rmcp::model::ListResourceTemplatesResult::with_all_items(vec![
-            RawResourceTemplate::new("flowplan://plans/{plan_id}", "Plan")
-                .with_description("A plan with all its cards and file changes, as JSON.")
-                .with_mime_type("application/json")
-                .no_annotation(),
-        ]))
+        Ok(rmcp::model::ListResourceTemplatesResult::with_all_items(
+            vec![
+                RawResourceTemplate::new("flowplan://plans/{plan_id}", "Plan")
+                    .with_description("A plan with all its cards and file changes, as JSON.")
+                    .with_mime_type("application/json")
+                    .no_annotation(),
+            ],
+        ))
     }
 
     async fn read_resource(
@@ -1721,7 +1731,8 @@ impl ServerHandler for PlannerHandler {
     ) -> Result<rmcp::model::ReadResourceResult, ErrorData> {
         use rmcp::model::{ReadResourceResult, ResourceContents};
         let uri = request.uri;
-        if let Some((_, _, _, mime, text)) = GUIDES.iter().find(|(candidate, ..)| *candidate == uri) {
+        if let Some((_, _, _, mime, text)) = GUIDES.iter().find(|(candidate, ..)| *candidate == uri)
+        {
             let mut contents = ResourceContents::text(*text, uri.clone());
             if let ResourceContents::TextResourceContents { mime_type, .. } = &mut contents {
                 *mime_type = Some((*mime).to_string());
@@ -1734,7 +1745,12 @@ impl ServerHandler for PlannerHandler {
                 .plans
                 .iter()
                 .find(|plan| plan.id == plan_id)
-                .ok_or_else(|| ErrorData::resource_not_found(format!("No plan with id {plan_id}. list_plans shows the ids."), None))?;
+                .ok_or_else(|| {
+                    ErrorData::resource_not_found(
+                        format!("No plan with id {plan_id}. list_plans shows the ids."),
+                        None,
+                    )
+                })?;
             // The same compact shape as get_plan, with each card's proposed
             // file changes in full.
             let cards: Vec<serde_json::Value> = ordered_cards(plan)
@@ -1742,7 +1758,8 @@ impl ServerHandler for PlannerHandler {
                 .map(|card| {
                     let mut json = card_summary_json(&state.projects, plan, card);
                     if !card.file_changes.is_empty() {
-                        json["fileChanges"] = serde_json::to_value(&card.file_changes).unwrap_or_default();
+                        json["fileChanges"] =
+                            serde_json::to_value(&card.file_changes).unwrap_or_default();
                     }
                     json
                 })
@@ -1773,7 +1790,11 @@ impl ServerHandler for PlannerHandler {
         _context: RequestContext<RoleServer>,
     ) -> Result<rmcp::model::ListPromptsResult, ErrorData> {
         use rmcp::model::{Prompt, PromptArgument};
-        let required = |name: &str, description: &str| PromptArgument::new(name).with_description(description).with_required(true);
+        let required = |name: &str, description: &str| {
+            PromptArgument::new(name)
+                .with_description(description)
+                .with_required(true)
+        };
         Ok(rmcp::model::ListPromptsResult::with_all_items(vec![
             Prompt::new(
                 "plan_task",
@@ -1783,12 +1804,18 @@ impl ServerHandler for PlannerHandler {
             Prompt::new(
                 "address_feedback",
                 Some("Answer and act on the open feedback of a plan."),
-                Some(vec![required("plan_id", "The plan whose feedback to handle.")]),
+                Some(vec![required(
+                    "plan_id",
+                    "The plan whose feedback to handle.",
+                )]),
             ),
             Prompt::new(
                 "run_card",
                 Some("Run one card: start, work, verify, complete."),
-                Some(vec![required("plan_id", "The card's plan."), required("card_id", "The card to run.")]),
+                Some(vec![
+                    required("plan_id", "The card's plan."),
+                    required("card_id", "The card to run."),
+                ]),
             ),
         ]))
     }
@@ -1801,9 +1828,82 @@ impl ServerHandler for PlannerHandler {
         use rmcp::model::{GetPromptResult, PromptMessage, PromptMessageRole};
         let args = request.arguments.unwrap_or_default();
         let text = prompt_text(&request.name, &args).ok_or_else(|| {
-            ErrorData::invalid_params(format!("Unknown prompt {}. Use plan_task, address_feedback or run_card.", request.name), None)
+            ErrorData::invalid_params(
+                format!(
+                    "Unknown prompt {}. Use plan_task, address_feedback or run_card.",
+                    request.name
+                ),
+                None,
+            )
         })?;
-        Ok(GetPromptResult::new(vec![PromptMessage::new_text(PromptMessageRole::User, text)]))
+        Ok(GetPromptResult::new(vec![PromptMessage::new_text(
+            PromptMessageRole::User,
+            text,
+        )]))
+    }
+}
+
+impl PlannerHandler {
+    /// `create_plan`, with the chat session that asked for it (if any).
+    async fn create_plan_as(
+        &self,
+        params: CreatePlanParams,
+        created_by: Option<String>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let mut state = self.state.write().await;
+        let project_id = match resolve_plan_project(
+            &mut state.projects,
+            params.project_id.as_deref(),
+            params.project_path.as_deref(),
+            &crate::mcp_settings::load(),
+        ) {
+            Ok(id) => id,
+            Err(message) => return Ok(CallToolResult::error(vec![Content::text(message)])),
+        };
+        let plan = Plan {
+            id: state::gen_id("plan"),
+            title: params.title,
+            icon: params.icon,
+            description: params.description,
+            steps: Vec::new(),
+            created_at: state::now_millis(),
+            pinned: false,
+            project_id,
+            created_by,
+        };
+        let plan_id = plan.id.clone();
+        state.plans.insert(0, plan.clone());
+        state::save_state(&state);
+        state::append_history_entry(
+            &plan,
+            state.positions.get(&plan_id),
+            HistoryActor::Agent,
+            Some("MCP".to_string()),
+            None,
+            HistorySource::Mcp,
+            None,
+            vec![HistoryChange {
+                kind: HistoryChangeKind::PlanCreated,
+                card_id: None,
+                title: Some(plan.title.clone()),
+                changed_fields: Vec::new(),
+                dependencies_added: Vec::new(),
+                dependencies_removed: Vec::new(),
+                files_added: Vec::new(),
+                files_removed: Vec::new(),
+                file_changes_updated: Vec::new(),
+                before: None,
+                after: None,
+            }],
+            Some("Created plan".to_string()),
+        );
+        Ok(CallToolResult::success(vec![Content::text(
+            serde_json::json!({
+                "planId": plan_id,
+                "projectPath": state::project_path(&state, plan.project_id.as_deref()),
+            })
+            .to_string(),
+        )]))
     }
 }
 
@@ -1839,7 +1939,12 @@ mod tests {
         }))
         .unwrap();
         let report = validate(&plan);
-        let kinds: Vec<&str> = report["problems"].as_array().unwrap().iter().map(|p| p["kind"].as_str().unwrap()).collect();
+        let kinds: Vec<&str> = report["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["kind"].as_str().unwrap())
+            .collect();
         assert!(kinds.contains(&"cycle"));
         assert!(kinds.contains(&"missing_dependency"));
         assert!(kinds.contains(&"same_file_unordered"));
@@ -1850,8 +1955,13 @@ mod tests {
     #[test]
     fn guides_and_prompts_exist() {
         assert!(INSTRUCTIONS.contains("validate_plan"));
-        assert!(GUIDES.iter().all(|(_, _, _, _, text)| !text.trim().is_empty()));
-        assert!(serde_json::from_str::<serde_json::Value>(include_str!("../resources/guide/example-plan.json")).is_ok());
+        assert!(GUIDES
+            .iter()
+            .all(|(_, _, _, _, text)| !text.trim().is_empty()));
+        assert!(serde_json::from_str::<serde_json::Value>(include_str!(
+            "../resources/guide/example-plan.json"
+        ))
+        .is_ok());
         let args = serde_json::Map::new();
         for name in ["plan_task", "address_feedback", "run_card"] {
             assert!(prompt_text(name, &args).is_some());
@@ -1910,6 +2020,7 @@ mod tests {
             created_at: 0,
             pinned: false,
             project_id: None,
+            created_by: None,
         });
         let shared: SharedState = Arc::new(RwLock::new(app));
         let handler = PlannerHandler::new(shared.clone());
@@ -1959,11 +2070,11 @@ mod tests {
         };
         let api_path = api.to_string_lossy().to_string();
         for path in [Some(api_path.clone()), Some(format!("{api_path}/")), None] {
-            let result = handler.create_plan(Parameters(create(path))).await.unwrap();
+            let result = handler.create_plan_as(create(path), None).await.unwrap();
             assert_ne!(result.is_error, Some(true), "{}", text_of(&result));
         }
         let relative = handler
-            .create_plan(Parameters(create(Some("code/api".into()))))
+            .create_plan_as(create(Some("code/api".into())), None)
             .await
             .unwrap();
         assert_eq!(relative.is_error, Some(true));

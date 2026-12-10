@@ -70,6 +70,10 @@ pub struct Plan {
     /// The project the plan belongs to; `None` shows it under "Unassigned".
     #[serde(default)]
     pub project_id: Option<String>,
+    /// The FlowPlan chat session that created it, so the app links that
+    /// chat (and no other) to the plan. Not kept across restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
 }
 
 /// One located edit inside a file.
@@ -1429,6 +1433,7 @@ mod tests {
             created_at: 0,
             pinned: false,
             project_id: None,
+            created_by: None,
         });
         for (id, card_id) in [("f1", "keep"), ("f2", "gone")] {
             state.feedbacks.push(Feedback {

@@ -130,13 +130,14 @@ class TerminalStore {
   }
 
   /**
-   * Where a card reference or a question about this plan goes: the agent
-   * tab in front when it works on this plan, otherwise the plan's chat.
+   * Where a question or a card reference goes. One rule, whichever tab is in
+   * front: a card that is running here gets it in its own session; anything
+   * else goes to the plan's chat.
    */
-  chatTarget(planId: string | null | undefined): TerminalEntry | null {
+  chatTarget(planId: string | null | undefined, cardId?: string | null): TerminalEntry | null {
     if (!planId) return null;
-    const active = this.activeId ? this.entries.get(this.activeId) : null;
-    if (active && active.info.planId === planId && active.info.tool !== "shell" && active.info.exitCode == null) return active;
+    const run = cardId ? this.findByCard(cardId) : null;
+    if (run && run.info.planId === planId && run.info.tool !== "shell") return run;
     return this.chatForPlan(planId);
   }
 
@@ -144,8 +145,8 @@ class TerminalStore {
    * Asks about a plan: into the agent tab in front or the plan's chat, or
    * as the opening message of a new chat.
    */
-  async ask(planId: string, tool: SessionTool, text: string): Promise<TerminalEntry> {
-    const target = this.chatTarget(planId);
+  async ask(planId: string, tool: SessionTool, text: string, cardId?: string | null): Promise<TerminalEntry> {
+    const target = this.chatTarget(planId, cardId);
     if (target) {
       this.setActive(target.info.id);
       this.sendMessage(target.info.id, text);
@@ -199,19 +200,16 @@ class TerminalStore {
 
   /** The plan's chat: the open one, the one starting, or a new one. */
   openChat(planId: string, tool: SessionTool): Promise<TerminalEntry> {
-    // A plan keeps one chat per agent: the open one comes back, another agent gets its own.
-    const existing = this.list().find(
-      (entry) => entry.info.planId === planId && !entry.info.cardId && entry.info.tool === tool && entry.info.exitCode == null,
-    );
+    // One chat per plan: the open one comes back, whichever agent it runs.
+    const existing = this.chatForPlan(planId);
     if (existing) {
       this.setActive(existing.info.id);
       return Promise.resolve(existing);
     }
-    const key = `${planId}:${tool}`;
-    const starting = this.startingChats.get(key);
+    const starting = this.startingChats.get(planId);
     if (starting) return starting;
-    const promise = this.spawn({ tool, planId }).finally(() => this.startingChats.delete(key));
-    this.startingChats.set(key, promise);
+    const promise = this.spawn({ tool, planId }).finally(() => this.startingChats.delete(planId));
+    this.startingChats.set(planId, promise);
     return promise;
   }
 
@@ -345,6 +343,39 @@ class TerminalStore {
 
   async kill(id: string) {
     await api.ptyKill(id);
+  }
+
+  /** Ends a session and waits until its process has exited. */
+  private async end(id: string) {
+    const entry = this.entries.get(id);
+    if (!entry || entry.info.exitCode != null) return;
+    await api.ptyKill(id).catch(() => {});
+    for (let waited = 0; waited < 5000 && entry.info.exitCode == null; waited += 50) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+
+  /**
+   * Runs the plan's chat on another agent: the open chat ends and a new one
+   * starts. The plan lives in FlowPlan, so the new agent picks it up from there.
+   */
+  async switchChatAgent(planId: string, tool: SessionTool): Promise<TerminalEntry> {
+    const current = this.chatForPlan(planId);
+    if (current) {
+      if (current.info.tool === tool) {
+        this.setActive(current.info.id);
+        return current;
+      }
+      await this.end(current.info.id);
+      await this.close(current.info.id).catch(() => {});
+    }
+    return this.openChat(planId, tool);
+  }
+
+  /** Ends a card's session and removes its tab, once the card is settled. */
+  async retire(id: string) {
+    await this.end(id);
+    await this.close(id).catch(() => {});
   }
 
   async close(id: string) {

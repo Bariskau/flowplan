@@ -151,6 +151,14 @@ interface TerminalPanelProps {
 export default function TerminalPanel({ open, onClose, width, onResize, project, planId, findCard, onShowCard, onError }: TerminalPanelProps) {
   const { list, activeId } = useTerminals();
   const active = list.find((entry) => entry.info.id === activeId) ?? list[list.length - 1] ?? null;
+  // Card runs are workers, not chats: they stay off the tab strip (unless one
+  // is open) and sit behind the Runs menu.
+  const tabs = list.filter((entry) => !entry.info.cardId || entry === active);
+  const runs = list.filter((entry) => entry.info.cardId && entry.info.exitCode == null);
+  const planChat = planId
+    ? list.find((entry) => entry.info.planId === planId && !entry.info.cardId && entry.info.tool !== "shell" && entry.info.exitCode == null) ?? null
+    : null;
+  const [confirmSwitch, setConfirmSwitch] = useState<SessionTool | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const [confirmStop, setConfirmStop] = useState<TerminalEntry | null>(null);
   const [copied, setCopied] = useState(false);
@@ -226,8 +234,8 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
       return;
     }
     try {
-      // One chat per plan: the open one comes back instead of a second.
-      if (tool !== "shell" && planId) await terminals.openChat(planId, tool);
+      // One chat per plan: another agent takes the chat over instead of a second.
+      if (tool !== "shell" && planId) await terminals.switchChatAgent(planId, tool);
       else await terminals.spawn({ tool, projectId: project.id, planId: null });
     } catch (error) {
       onError(`Could not start ${TOOL_LABEL[tool]}`, error instanceof Error ? error.message : String(error));
@@ -308,7 +316,7 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
       {/* Sessions */}
       <div className="flex h-[52px] shrink-0 items-center gap-1.5 pl-3 pr-2" data-tauri-drag-region="deep">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]" role="tablist">
-          {list.map((entry) => {
+          {tabs.map((entry) => {
             const selected = entry === active;
             return (
               <div
@@ -347,6 +355,31 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
               </div>
             );
           })}
+          {runs.length > 0 && (
+            <DropdownMenu
+              trigger={
+                <button
+                  type="button"
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border-none bg-transparent px-2.5 text-[12px] font-medium text-white/60 transition-colors hover:bg-white/[0.07] hover:text-white/90"
+                  title="Cards running in their own sessions"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#60a5fa] shadow-[0_0_8px_rgba(96,165,250,0.8)]" />
+                  {runs.length === 1 ? "1 run" : `${runs.length} runs`}
+                </button>
+              }
+            >
+              {runs.map((entry) => (
+                <DropdownItem
+                  key={entry.info.id}
+                  onClick={() => terminals.setActive(entry.info.id)}
+                  icon={toolIcon(entry.info.tool, 14)}
+                  label={entry.info.title}
+                  checked={entry === active}
+                  description={`${TOOL_LABEL[entry.info.tool]} · working on this card`}
+                />
+              ))}
+            </DropdownMenu>
+          )}
           <DropdownMenu
             trigger={
               list.length === 0 ? (
@@ -366,18 +399,25 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
             }
           >
             {(["claude", "codex", "agy"] as const).map((tool) => {
-              const open = planId
-                ? list.some((entry) => entry.info.planId === planId && !entry.info.cardId && entry.info.tool === tool && entry.info.exitCode == null)
-                : false;
               const missing = installed !== null && !installed.includes(tool);
+              const description = missing
+                ? "Not installed"
+                : !planId
+                  ? "New chat in this folder"
+                  : planChat?.info.tool === tool
+                    ? "Open the plan's chat"
+                    : planChat
+                      ? "Move the plan's chat to this agent"
+                      : "Start the plan's chat";
               return (
                 <DropdownItem
                   key={tool}
-                  onClick={() => void startSession(tool)}
+                  onClick={() => (planChat && planChat.info.tool !== tool ? setConfirmSwitch(tool) : void startSession(tool))}
                   icon={toolIcon(tool, 14)}
                   label={TOOL_LABEL[tool]}
+                  checked={planChat?.info.tool === tool}
                   disabled={missing}
-                  description={missing ? "Not installed" : open ? "Open: switch to its tab" : planId ? "New chat about this plan" : "New chat in this folder"}
+                  description={description}
                 />
               );
             })}
@@ -535,6 +575,26 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
           {confirmStop.info.cardId
             ? "The agent stops where it is and the card goes back to not started. Changes it already made to files stay; the conversation is kept until you close the session."
             : "The process is stopped. Its output stays until you close the session."}
+        </ConfirmDialog>
+      )}
+      {confirmSwitch && planChat && (
+        <ConfirmDialog
+          title={`Move the plan's chat to ${TOOL_LABEL[confirmSwitch]}?`}
+          onCancel={() => setConfirmSwitch(null)}
+          icon={toolIcon(confirmSwitch, 18)}
+          actions={[
+            {
+              label: `Switch to ${TOOL_LABEL[confirmSwitch]}`,
+              variant: "accent",
+              onClick: () => {
+                const tool = confirmSwitch;
+                setConfirmSwitch(null);
+                void startSession(tool);
+              },
+            },
+          ]}
+        >
+          {`The ${TOOL_LABEL[planChat.info.tool]} chat ends and ${TOOL_LABEL[confirmSwitch]} takes over. The plan and its cards stay as they are, and the new agent reads them from FlowPlan; the old conversation itself does not carry over.`}
         </ConfirmDialog>
       )}
     </section>

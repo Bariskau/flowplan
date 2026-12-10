@@ -200,7 +200,9 @@ pub async fn pty_spawn(
     // One chat per plan: a live one, or one still starting, refuses another.
     let _reservation = match &chat_plan {
         Some(plan) => {
-            if manager.plan_chat(&plan.id).is_some() || !lock(&manager.starting_chats).insert(plan.id.clone()) {
+            if manager.plan_chat(&plan.id).is_some()
+                || !lock(&manager.starting_chats).insert(plan.id.clone())
+            {
                 return Err("This plan already has a chat.".to_string());
             }
             Some(ChatReservation {
@@ -213,7 +215,11 @@ pub async fn pty_spawn(
     let project_id = card_target
         .as_ref()
         .map(|(_, _, project)| project.clone())
-        .or_else(|| chat_plan.as_ref().map(|plan| project_id.clone().or(plan.project_id.clone())))
+        .or_else(|| {
+            chat_plan
+                .as_ref()
+                .map(|plan| project_id.clone().or(plan.project_id.clone()))
+        })
         .unwrap_or(project_id);
     // A plain terminal without a project opens in the home folder; an agent
     // always needs one.
@@ -230,10 +236,18 @@ pub async fn pty_spawn(
 
     // A project chat: an agent in a project with no plan yet. It plans the
     // work, and FlowPlan links it to the plan it creates (pty_bind_plan).
-    let project_chat = card_target.is_none() && chat_plan.is_none() && plan_id.is_none() && tool != SessionTool::Shell;
-    let token = card_target.as_ref().map(|_| runs::new_token());
+    let project_chat = card_target.is_none()
+        && chat_plan.is_none()
+        && plan_id.is_none()
+        && tool != SessionTool::Shell;
+    // Card runs and project chats carry a token: it names the session to the MCP server.
+    let token = (card_target.is_some() || project_chat).then(runs::new_token);
     let chat_message = message
-        .map(|text| text.chars().filter(|c| *c == '\n' || !c.is_control()).collect::<String>())
+        .map(|text| {
+            text.chars()
+                .filter(|c| *c == '\n' || !c.is_control())
+                .collect::<String>()
+        })
         .filter(|text| !text.trim().is_empty() && (chat_plan.is_some() || project_chat));
     let message = card_target
         .as_ref()
@@ -253,7 +267,7 @@ pub async fn pty_spawn(
                 session_dir: sessions_dir().join(&session_id),
             }),
             (_, _, Some(guide)) => Some(CardRunRequest {
-                token: None,
+                token: if project_chat { token.as_deref() } else { None },
                 message: chat_message.as_deref(),
                 guide,
                 session_dir: sessions_dir().join(&session_id),
@@ -321,6 +335,12 @@ pub async fn pty_spawn(
         started_at: state::now_millis(),
         exit_code: None,
     };
+
+    if project_chat {
+        if let Some(token) = &token {
+            runs::register_chat(token, &session_id);
+        }
+    }
 
     // Mark the card running and hand the token to the MCP server.
     if let (Some((plan, card, _)), Some(token), Some(cli)) = (&card_target, &token, tool.cli()) {

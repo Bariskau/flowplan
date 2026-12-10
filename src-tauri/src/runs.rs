@@ -19,6 +19,18 @@ pub struct RunContext {
 static TOKENS: LazyLock<Mutex<HashMap<String, RunContext>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// Tokens of chats started in a project with no plan yet, by session id: a
+/// plan such a chat creates is linked to it, and to no other chat.
+static CHAT_TOKENS: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub fn register_chat(token: &str, session_id: &str) {
+    CHAT_TOKENS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(token.to_string(), session_id.to_string());
+}
+
 /// 32 random bytes, hex encoded.
 pub fn new_token() -> String {
     let mut bytes = [0u8; 32];
@@ -38,6 +50,10 @@ pub fn revoke(token: &str) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .remove(token);
+    CHAT_TOKENS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(token);
 }
 
 pub fn lookup(token: &str) -> Option<RunContext> {
@@ -54,6 +70,8 @@ pub enum Caller {
     Anonymous,
     /// A live FlowPlan terminal session.
     Session(RunContext),
+    /// A live FlowPlan project chat (no plan yet), by session id.
+    Chat(String),
     /// A token that is unknown or whose terminal has exited.
     Expired,
 }
@@ -68,8 +86,16 @@ pub fn caller_from_headers(headers: &http::HeaderMap) -> Caller {
     let Some(token) = value.strip_prefix("Bearer ").map(str::trim) else {
         return Caller::Anonymous;
     };
-    match lookup(token) {
-        Some(context) => Caller::Session(context),
+    if let Some(context) = lookup(token) {
+        return Caller::Session(context);
+    }
+    let chat = CHAT_TOKENS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(token)
+        .cloned();
+    match chat {
+        Some(session_id) => Caller::Chat(session_id),
         None => Caller::Expired,
     }
 }

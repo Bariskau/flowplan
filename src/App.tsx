@@ -1786,22 +1786,30 @@ export default function App() {
     [showToast],
   );
 
-  const planChatId = terminals.chatTarget(activePlanId)?.info.id ?? null;
   const defaultAgent = useDefaultAgent();
+  // A card goes to its own session while it runs, otherwise to the plan's
+  // chat; with no chat open, one starts and gets the card once it is up.
   const handleSendToChat = useCallback(
-    (cardId: string) => {
-      const chat = planChatId ? terminals.get(planChatId) : null;
-      const card = plansRef.current.find((candidate) => candidate.id === activePlanIdRef.current)?.steps.find((step) => step.id === cardId);
-      if (!chat || !card) return;
-      terminals.setActive(chat.info.id);
+    async (cardId: string) => {
+      const planId = activePlanIdRef.current;
+      const steps = plansRef.current.find((candidate) => candidate.id === planId)?.steps ?? [];
+      const card = steps.find((step) => step.id === cardId);
+      if (!planId || !card) return;
       setTerminalOpen(true);
-      terminals.addCardReference(
-        chat.info.id,
-        card,
-        (plansRef.current.find((candidate) => candidate.id === activePlanIdRef.current)?.steps ?? []).map((step) => step.id),
-      );
+      let chat = terminals.chatTarget(planId, cardId);
+      if (!chat) {
+        try {
+          chat = await terminals.openChat(planId, getDefaultAgent());
+        } catch (error) {
+          showToast("Could not start the chat", error instanceof Error ? error.message : String(error), true);
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+      }
+      terminals.setActive(chat.info.id);
+      terminals.addCardReference(chat.info.id, card, steps.map((step) => step.id));
     },
-    [planChatId],
+    [showToast],
   );
 
   // A chat in a project with no plan yet: the agent plans the work, and the
@@ -1836,7 +1844,10 @@ export default function App() {
     if (!known) return;
     for (const created of plans.filter((candidate) => !known.has(candidate.id))) {
       const chat = terminals.projectChat(created.projectId);
-      if (!chat) continue;
+      // Only the chat that made the plan takes it: a plan an outside agent
+      // creates in the same folder stays its own. Antigravity carries no
+      // session token, so its chat is matched by folder alone.
+      if (!chat || (created.createdBy ? created.createdBy !== chat.info.id : chat.info.tool !== "agy")) continue;
       setActivePlanId(created.id);
       setSelectedCardId(null);
       terminals
@@ -1859,11 +1870,38 @@ export default function App() {
           planId,
           getDefaultAgent(),
           `${lead} ${cardReference(card, plansRef.current.find((candidate) => candidate.id === planId)?.steps.map((step) => step.id))}: ${text}`,
+          cardId,
         )
         .catch((error) => showToast("Could not reach the chat", error instanceof Error ? error.message : String(error), true));
     },
     [showToast],
   );
+
+  // A card's session ends on its own once the card is settled and nobody is
+  // looking at it, so finished runs don't pile up as live agents.
+  const settledSinceRef = useRef(new Map<string, number>());
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      for (const entry of terminals.list()) {
+        const { cardId, planId, id, exitCode } = entry.info;
+        if (!cardId) continue;
+        const status = plansRef.current.find((candidate) => candidate.id === planId)?.steps.find((step) => step.id === cardId)?.run?.status;
+        const settled = exitCode != null || (status !== undefined && status !== "running");
+        if (!settled) {
+          settledSinceRef.current.delete(id);
+          continue;
+        }
+        const since = settledSinceRef.current.get(id) ?? now;
+        settledSinceRef.current.set(id, since);
+        if (terminals.active !== id && now - since > 20_000) {
+          settledSinceRef.current.delete(id);
+          void terminals.retire(id);
+        }
+      }
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const handleRunCard = useCallback(
     (cardId: string) => {
@@ -2623,7 +2661,7 @@ export default function App() {
               readOnly={canvasReadOnly}
               readOnlyLabel={canvasReadOnlyLabel}
               onRunCard={canRunCards ? handleRunCard : undefined}
-              onSendToChat={canRunCards && planChatId ? handleSendToChat : undefined}
+              onSendToChat={canRunCards && !canvasReadOnly ? handleSendToChat : undefined}
               onFrameChange={setCanvasFrame}
               onViewportChange={setCanvasViewport}
               projectNames={projectNames}

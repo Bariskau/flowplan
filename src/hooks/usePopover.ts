@@ -49,9 +49,13 @@ export default function usePopover(align: "start" | "end" = "start", estimatedHe
         triggerRef.current?.focus();
       }
     };
+    // Only a scroll that moves the trigger closes it: a terminal redrawing
+    // or a list scrolling elsewhere must not shut the menu under the pointer.
     const onScroll = (event: Event) => {
-      if (surfaceRef.current?.contains(event.target as Node)) return;
-      setOpen(false);
+      const target = event.target;
+      const trigger = triggerRef.current;
+      if (!trigger) return;
+      if (target === document || target === window || (target instanceof Node && target.contains(trigger))) setOpen(false);
     };
     const onResize = () => setOpen(false);
     window.addEventListener("pointerdown", onPointer, true);

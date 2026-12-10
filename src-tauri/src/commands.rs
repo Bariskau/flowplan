@@ -145,6 +145,7 @@ fn fork_plan_snapshot(
             created_at: state::now_millis(),
             pinned: false,
             project_id: source_plan.project_id.clone(),
+            created_by: None,
         },
         next_positions,
     )
@@ -226,6 +227,7 @@ pub async fn create_plan(
         created_at: state::now_millis(),
         pinned: false,
         project_id,
+        created_by: None,
     };
     let id = plan.id.clone();
     s.plans.insert(0, plan.clone());

@@ -57,6 +57,8 @@ export interface Plan {
   pinned?: boolean;
   /** The project (folder) the plan belongs to; null = unassigned. */
   projectId?: string | null;
+  /** The FlowPlan chat session that created the plan, if one did. */
+  createdBy?: string;
 }
 
 export type CliTool = "claude" | "codex" | "agy";

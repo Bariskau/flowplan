@@ -306,6 +306,7 @@ async fn create_plan_rest(
         created_at: state::now_millis(),
         pinned: false,
         project_id,
+        created_by: None,
     };
     let id = plan.id.clone();
     state.plans.insert(0, plan.clone());
@@ -663,6 +664,7 @@ async fn fork_plan_rest(
         created_at: state::now_millis(),
         pinned: false,
         project_id: source_plan.project_id.clone(),
+        created_by: None,
     };
 
     state.plans.insert(0, forked_plan.clone());
