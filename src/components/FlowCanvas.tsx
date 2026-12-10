@@ -417,6 +417,8 @@ function cardsToEdges(cards: Card[], hovered: string | null): Edge[] {
 }
 
 const nodeTypes = { card: CardNode };
+/* Past this many cards, only those in view are drawn. */
+const VISIBLE_ONLY_ABOVE = 40;
 
 function FlowCanvasInner({
   cards,
@@ -641,7 +643,30 @@ function FlowCanvasInner({
     });
   }, [cards, planTitle, selectedNodeIds]);
 
+  // Big plans draw only the cards in view; an export needs all of them.
+  const [renderAll, setRenderAll] = useState(false);
+  const renderAllRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    renderAllRef.current?.();
+    renderAllRef.current = null;
+  }, [renderAll]);
+
   const createSvgBlob = useCallback(async () => {
+    if (!renderAll) {
+      await new Promise<void>((resolve) => {
+        renderAllRef.current = resolve;
+        setRenderAll(true);
+      });
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+    try {
+      return await exportImage();
+    } finally {
+      setRenderAll(false);
+    }
+  }, [renderAll]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const exportImage = useCallback(async () => {
     const viewportEl = flowRef.current?.querySelector<HTMLElement>(".react-flow__viewport");
     const flowNodes = getNodes();
     if (!viewportEl || flowNodes.length === 0) return null;
@@ -769,6 +794,7 @@ function FlowCanvasInner({
         onNodeContextMenu={handleNodeContextMenu}
         colorMode="dark"
         minZoom={0.12}
+        onlyRenderVisibleElements={cards.length > VISIBLE_ONLY_ABOVE && !renderAll}
         connectionLineStyle={{
           stroke: "rgba(229, 231, 235, 0.92)",
           strokeWidth: 2.25,

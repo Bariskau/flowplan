@@ -43,6 +43,14 @@ function ensureMap(parent: Y.Map<unknown>, key: string) {
   return created;
 }
 
+/**
+ * Writes only a value that changed. Y.Map.set records an update even for the
+ * same value, so a blind set on every sync sends the whole plan to every peer.
+ */
+function setIfChanged(map: Y.Map<unknown>, key: string, value: unknown) {
+  if (map.get(key) !== value) map.set(key, value);
+}
+
 function removeMissingKeys(map: Y.Map<unknown>, nextKeys: Set<string>) {
   for (const key of Array.from(map.keys())) {
     if (!nextKeys.has(key)) {
@@ -126,31 +134,31 @@ export class FlowPlanCollabDoc {
       const cards = ensureMap(this.root, CARDS_KEY);
       const positions = ensureMap(this.root, POSITIONS_KEY);
 
-      meta.set("id", snapshot.plan.id);
-      meta.set("title", snapshot.plan.title);
-      meta.set("icon", snapshot.plan.icon ?? "");
-      meta.set("description", snapshot.plan.description);
-      meta.set("created_at", snapshot.plan.createdAt);
-      meta.set("pinned", !!snapshot.plan.pinned);
-      meta.set(FEEDBACKS_JSON_KEY, JSON.stringify(snapshot.feedbacks ?? []));
+      setIfChanged(meta, "id", snapshot.plan.id);
+      setIfChanged(meta, "title", snapshot.plan.title);
+      setIfChanged(meta, "icon", snapshot.plan.icon ?? "");
+      setIfChanged(meta, "description", snapshot.plan.description);
+      setIfChanged(meta, "created_at", snapshot.plan.createdAt);
+      setIfChanged(meta, "pinned", !!snapshot.plan.pinned);
+      setIfChanged(meta, FEEDBACKS_JSON_KEY, JSON.stringify(snapshot.feedbacks ?? []));
 
       const nextCardIds = new Set(snapshot.plan.steps.map((card) => card.id));
       removeMissingKeys(cards, nextCardIds);
 
       for (const card of snapshot.plan.steps) {
         const cardMap = ensureMap(cards, card.id);
-        cardMap.set("title", card.title);
-        cardMap.set("description", card.description);
-        cardMap.set("type", card.type);
+        setIfChanged(cardMap, "title", card.title);
+        setIfChanged(cardMap, "description", card.description);
+        setIfChanged(cardMap, "type", card.type);
         // Project folders are machine-local and never shared with peers.
-        cardMap.set("order", card.order ?? 0);
-        cardMap.set("files_json", JSON.stringify(card.files ?? []));
-        cardMap.set("dependencies_json", JSON.stringify(card.dependencies ?? []));
-        cardMap.set("dependency_notes_json", JSON.stringify(card.dependencyNotes ?? {}));
-        cardMap.set("file_changes_json", JSON.stringify(card.fileChanges ?? {}));
+        setIfChanged(cardMap, "order", card.order ?? 0);
+        setIfChanged(cardMap, "files_json", JSON.stringify(card.files ?? []));
+        setIfChanged(cardMap, "dependencies_json", JSON.stringify(card.dependencies ?? []));
+        setIfChanged(cardMap, "dependency_notes_json", JSON.stringify(card.dependencyNotes ?? {}));
+        setIfChanged(cardMap, "file_changes_json", JSON.stringify(card.fileChanges ?? {}));
         // Run status is shown to peers; the terminal itself stays on the
         // machine that runs it.
-        cardMap.set("run_json", JSON.stringify(card.run ?? { status: "pending" }));
+        setIfChanged(cardMap, "run_json", JSON.stringify(card.run ?? { status: "pending" }));
       }
 
       const nextPositionIds = new Set(Object.keys(snapshot.positions));
@@ -158,8 +166,8 @@ export class FlowPlanCollabDoc {
 
       for (const [cardId, position] of Object.entries(snapshot.positions)) {
         const positionMap = ensureMap(positions, cardId);
-        positionMap.set("x", position.x);
-        positionMap.set("y", position.y);
+        setIfChanged(positionMap, "x", position.x);
+        setIfChanged(positionMap, "y", position.y);
       }
     }, origin);
     this.snapshotDirty = true;

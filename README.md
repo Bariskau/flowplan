@@ -42,7 +42,7 @@
 
 **History and undo.** Your edits and the agent's share one timeline. <kbd>⌘Z</kbd> undoes either, and each revision can be compared with the one before.
 
-**Work on a plan together.** Host a plan in a room and others join with its ID and secret. Everyone edits the same canvas and sees each other's cursors. The plan travels peer to peer over WebRTC; a small signaling server only introduces the peers.
+**Work on a plan together.** Host a plan in a room and others join with its ID and secret. Everyone edits the same canvas and sees each other's cursors. The plan travels peer to peer over WebRTC; a small signaling server only introduces the peers. Setups, TURN and troubleshooting are in [docs/collaboration.md](docs/collaboration.md).
 
 <p align="center">
   <img src="docs/readme/history.png" width="70%" alt="History with a revision compared to the one before" />

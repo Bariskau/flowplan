@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Sheet } from "./ui/Sheet";
-import { ArrowsClockwise, Check, X, UserCircle, Robot, UsersThree, ArrowSquareOut, CircleNotch, Plugs } from "@phosphor-icons/react";
+import { ArrowsClockwise, Check, CheckCircle, X, UserCircle, Robot, UsersThree, ArrowSquareOut, CircleNotch, Plugs, PlugsConnected, WarningCircle } from "@phosphor-icons/react";
+import { checkIceServers, checkSignalServer, type CheckResult } from "../lib/collabCheck";
 import type { CliInfo, CliTool, CollabProfile, McpConnectionInfo, McpSettings, ModelOption, Project, ProviderSettings } from "../types";
 import Select from "./ui/Select";
 import * as api from "../lib/api";
@@ -97,6 +98,61 @@ function PermissionPresetRow({ providers, onApply }: { providers: Partial<Record
 }
 
 const EMPTY: ProviderSettings = { model: "", effort: "", permissionMode: "" };
+
+type CheckRow = { label: string; result: CheckResult | null };
+
+/** Tries the server and the ICE servers as typed, before they are saved. */
+function ConnectionCheck({ serverUrl, iceServers, disabled }: { serverUrl: string; iceServers: string; disabled: boolean }) {
+  const [rows, setRows] = useState<CheckRow[] | null>(null);
+  const [running, setRunning] = useState(false);
+  const run = async () => {
+    setRunning(true);
+    const signalRow: CheckRow = { label: "Signaling server", result: null };
+    setRows([signalRow, { label: "STUN", result: null }]);
+    const [signal, ice] = await Promise.all([
+      serverUrl.trim() ? checkSignalServer(serverUrl) : Promise.resolve({ ok: false, detail: "No server endpoint set." }),
+      checkIceServers(iceServers),
+    ]);
+    setRows([
+      { label: "Signaling server", result: signal },
+      { label: "STUN", result: ice.stun },
+      ...(ice.turn ? [{ label: "TURN", result: ice.turn }] : []),
+    ]);
+    setRunning(false);
+  };
+  return (
+    <div className="rounded-[16px] bg-white/[0.035] p-4 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]">
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-[12.5px] font-medium text-white/80">Test connection</div>
+          <div className="mt-0.5 text-[11px] text-white/38">Opens a throwaway room and gathers network candidates. Nothing is shared.</div>
+        </div>
+        <Button variant="ghost" size="sm" onClick={() => void run()} disabled={disabled || running}>
+          {running ? <CircleNotch size={13} className="animate-spin" /> : <PlugsConnected size={13} />} {running ? "Testing…" : "Test"}
+        </Button>
+      </div>
+      {rows && (
+        <div className="mt-3 flex flex-col gap-2 border-t border-white/[0.05] pt-3">
+          {rows.map((row) => (
+            <div key={row.label} className="flex items-start gap-2.5 text-[12px]">
+              <span className="mt-[3px] grid h-3.5 w-3.5 shrink-0 place-items-center">
+                {row.result === null ? (
+                  <CircleNotch size={12} className="animate-spin text-white/40" />
+                ) : row.result.ok ? (
+                  <CheckCircle size={14} weight="fill" className="text-fp-success" />
+                ) : (
+                  <WarningCircle size={14} weight="fill" className="text-fp-warning" />
+                )}
+              </span>
+              <span className="w-[112px] shrink-0 font-medium text-white/75">{row.label}</span>
+              <span className="min-w-0 flex-1 leading-snug text-white/50">{row.result?.detail ?? "Checking…"}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function NavItem({ active, icon, label, onClick }: { active: boolean; icon: React.ReactNode; label: string; onClick: () => void }) {
   return (
@@ -639,6 +695,7 @@ export default function SettingsModal({ profile, onClose, onSave, onOpenTerminal
                     {iceError ?? "One per line: stun:host:port, or turn:host:port|username|credential."}
                   </p>
                 </div>
+                <ConnectionCheck serverUrl={serverUrl} iceServers={iceServers} disabled={!!serverError || !!iceError} />
               </div>
             )}
           </div>
