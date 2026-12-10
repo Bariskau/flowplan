@@ -158,6 +158,12 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
       onError("No project folder", "Choose the plan's project folder first, from the toolbar.");
       return;
     }
+    // One chat per plan: bring back the one that is open.
+    const existing = tool === "shell" ? null : terminals.chatForPlan(planId);
+    if (existing) {
+      terminals.setActive(existing.info.id);
+      return;
+    }
     try {
       await terminals.spawn({ tool, projectId: project.id, planId: tool === "shell" ? null : planId ?? null });
     } catch (error) {
@@ -351,7 +357,7 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
       )}
 
       {/* Chat: the agent's own session */}
-      <div className="relative min-h-0 flex-1 overflow-hidden border-t border-white/[0.06] bg-[#282c34]">
+      <div className="relative min-h-0 flex-1 overflow-hidden">
         <div ref={hostRef} className="absolute inset-0 py-2 pl-3 pr-1" />
         {!active && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
@@ -360,8 +366,8 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
             </div>
             <div className="mt-1 text-[13px] font-semibold text-white/85">No agent running</div>
             <div className="max-w-[300px] text-[12px] leading-relaxed text-white/45">
-              Run a card or the plan, or open a chat with +. While a chat is open, click a card
-              on the canvas to add it to your message.
+              Run a card or the plan, or open a chat with +. While a chat is open, a card's
+              Send to chat button adds it to your message.
             </div>
             <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-white/30">
               <CaretRight size={10} /> ⌘J shows and hides this panel

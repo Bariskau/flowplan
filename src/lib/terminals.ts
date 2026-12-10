@@ -10,6 +10,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { listen } from "@tauri-apps/api/event";
 import * as api from "./api";
 import { attachChips, cardReference, eraseLength, pasteData } from "./cardRefs";
+import { ColourStream } from "./terminalColours";
 import type { RunStatus, SessionTool, TerminalSessionInfo } from "../types";
 
 export interface TerminalEntry {
@@ -26,29 +27,30 @@ export interface TerminalEntry {
 
 type Listener = () => void;
 
-// Ghostty's default look: its background, foreground and sixteen colours.
+// Ghostty's palette on the panel's own background, with FlowPlan's violet
+// and pink in place of yellow and magenta.
 const THEME = {
-  background: "#282c34",
-  foreground: "#ffffff",
-  cursor: "#ffffff",
-  cursorAccent: "#282c34",
-  selectionBackground: "#3e4451",
+  background: "#1f2025",
+  foreground: "#ececf1",
+  cursor: "#ff4d94",
+  cursorAccent: "#1f2025",
+  selectionBackground: "rgba(182, 156, 255, 0.28)",
   black: "#1d1f21",
-  red: "#cc6666",
+  red: "#ff6b6b",
   green: "#b5bd68",
-  yellow: "#f0c674",
+  yellow: "#b69cff",
   blue: "#81a2be",
-  magenta: "#b294bb",
+  magenta: "#ff6fae",
   cyan: "#8abeb7",
   white: "#c5c8c6",
-  brightBlack: "#666666",
-  brightRed: "#d54e53",
+  brightBlack: "#6b6d76",
+  brightRed: "#ff8a8a",
   brightGreen: "#b9ca4a",
-  brightYellow: "#e7c547",
+  brightYellow: "#cdb8ff",
   brightBlue: "#7aa6da",
-  brightMagenta: "#c397d8",
+  brightMagenta: "#ff94c2",
   brightCyan: "#70c0b1",
-  brightWhite: "#eaeaea",
+  brightWhite: "#ffffff",
 };
 
 const FONT_FAMILY = '"JetBrains Mono Variable", Menlo, monospace';
@@ -115,10 +117,14 @@ class TerminalStore {
     this.emit();
   }
 
-  /** The session a clicked card goes to: the active one, while an agent runs in it. */
-  get chatTarget(): TerminalEntry | null {
-    const entry = this.activeId ? this.entries.get(this.activeId) : null;
-    return entry && entry.info.tool !== "shell" && entry.info.exitCode == null ? entry : null;
+  /** A plan's agent chat, while it runs. Each plan has at most one. */
+  chatForPlan(planId: string | null | undefined): TerminalEntry | null {
+    if (!planId) return null;
+    return (
+      this.list().find(
+        (entry) => entry.info.planId === planId && !entry.info.cardId && entry.info.tool !== "shell" && entry.info.exitCode == null,
+      ) ?? null
+    );
   }
 
   /** Pastes a card reference into a session's input, without sending it. */
@@ -191,14 +197,16 @@ class TerminalStore {
     cardId?: string | null;
   }): Promise<TerminalEntry> {
     const { term, fit, element } = this.newTerminal();
-    const pending: Uint8Array[] = [];
+    const pending: string[] = [];
+    const colours = new ColourStream();
     let entry: TerminalEntry | null = null;
     const onData = (bytes: Uint8Array) => {
+      const text = colours.convert(bytes);
       if (!entry) {
-        pending.push(bytes);
+        pending.push(text);
         return;
       }
-      entry.term.write(bytes);
+      entry.term.write(text);
       if (this.activeId !== entry.info.id && !entry.unread) {
         entry.unread = true;
         this.emit();
@@ -207,7 +215,7 @@ class TerminalStore {
     try {
       const info = await api.ptySpawn({ ...options, cols: term.cols || 100, rows: term.rows || 30, onData });
       entry = this.createEntry(info, term, fit, element);
-      for (const bytes of pending) term.write(bytes);
+      for (const text of pending) term.write(text);
       this.activeId = info.id;
       this.emit();
       return entry;
@@ -224,9 +232,10 @@ class TerminalStore {
       if (this.entries.has(info.id)) continue;
       const { term, fit, element } = this.newTerminal();
       const entry = this.createEntry(info, term, fit, element);
+      const colours = new ColourStream();
       await api
         .ptyAttach(info.id, (bytes) => {
-          entry.term.write(bytes);
+          entry.term.write(colours.convert(bytes));
         })
         .catch(() => {});
     }

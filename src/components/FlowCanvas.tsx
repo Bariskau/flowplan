@@ -135,6 +135,8 @@ interface FlowCanvasProps {
   projectNames?: Record<string, string>;
   /** Present only where cards can run (the desktop app, plans you own). */
   onRunCard?: (cardId: string) => void;
+  /** Pastes a card into the plan's open agent chat; set only while one is open. */
+  onSendToChat?: (cardId: string) => void;
 }
 
 function areStringArraysEqual(prev: string[] = [], next: string[] = []) {
@@ -206,6 +208,7 @@ function areFlowCanvasPropsEqual(prev: FlowCanvasProps, next: FlowCanvasProps) {
   if (prev.onViewportChange !== next.onViewportChange) return false;
   if (prev.readOnly !== next.readOnly || prev.readOnlyLabel !== next.readOnlyLabel) return false;
   if (prev.onRunCard !== next.onRunCard) return false;
+  if (prev.onSendToChat !== next.onSendToChat) return false;
   if (!next.cards.every((card) => projectNameOf(prev, card) === projectNameOf(next, card))) return false;
   return true;
 }
@@ -227,7 +230,8 @@ function isNodeDataEqual(prev: CardNodeData, next: CardNodeData) {
     prev.highlight === next.highlight &&
     prev.projectName === next.projectName &&
     prev.ready === next.ready &&
-    prev.onRun === next.onRun
+    prev.onRun === next.onRun &&
+    prev.onSendToChat === next.onSendToChat
   );
 }
 
@@ -332,6 +336,7 @@ function FlowCanvasInner({
   readOnlyLabel,
   projectNames,
   onRunCard,
+  onSendToChat,
 }: FlowCanvasProps) {
   const { fitView: rawFitView, zoomIn, zoomOut, getNodes, getViewport } = useReactFlow();
   // The toolbar floats over the top of the canvas: keep cards clear of it.
@@ -375,11 +380,13 @@ function FlowCanvasInner({
           projectName: projectNameOf({ projectNames }, card),
           ready: card.dependencies.length > 0 && card.dependencies.every((id) => finished.has(id)),
           onRun: readOnly ? undefined : onRunCard,
+          onSendToChat: readOnly ? undefined : onSendToChat,
         },
       };
     });
   }, [
     onRunCard,
+    onSendToChat,
     projectNames,
     cards,
     savedPositions,

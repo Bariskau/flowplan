@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, useRef, type Dispatch, type SetStateAction } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import type {
   Card,
   Plan,
@@ -351,8 +351,8 @@ export default function App() {
   const [codeViewer, setCodeViewer] = useState<{ path: string; change: FileChange; cardId: string } | null>(null);
   const [histOpen, setHistOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
-  const terminalOpenRef = useRef(terminalOpen);
-  terminalOpenRef.current = terminalOpen;
+  // Re-render when terminal sessions start or end (the chat a card can go to).
+  useSyncExternalStore(terminals.subscribe, terminals.getVersion);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("flowplan.sidebar.collapsed") === "1");
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const saved = Number(localStorage.getItem("flowplan.sidebar.width"));
@@ -1483,10 +1483,6 @@ export default function App() {
   );
 
   const selectCard = useCallback((id: string | null) => {
-    // While an agent chat is open, a clicked card goes into it as a reference.
-    const chat = id && terminalOpenRef.current ? terminals.chatTarget : null;
-    const card = chat && id ? plansRef.current.find((candidate) => candidate.id === activePlanIdRef.current)?.steps.find((step) => step.id === id) : null;
-    if (chat && card && terminals.addCardReference(chat.info.id, card)) return;
     setSelectedCardId(id);
     setHistOpen(false);
     setSelectedHistoryEntryId(null);
@@ -1767,6 +1763,13 @@ export default function App() {
   const openPlanChat = useCallback(
     async (planId: string, tool: CliTool) => {
       setTerminalOpen(true);
+      // One chat per plan: bring back the one that is open.
+      const existing = terminals.chatForPlan(planId);
+      if (existing) {
+        terminals.setActive(existing.info.id);
+        if (existing.info.tool !== tool) showToast("This plan already has a chat", `Its ${TOOL_LABEL[existing.info.tool]} chat is open. Stop it to start another.`);
+        return;
+      }
       try {
         await terminals.spawn({ tool, planId });
       } catch (error) {
@@ -1774,6 +1777,19 @@ export default function App() {
       }
     },
     [showToast],
+  );
+
+  const planChatId = terminals.chatForPlan(activePlanId)?.info.id ?? null;
+  const handleSendToChat = useCallback(
+    (cardId: string) => {
+      const chat = planChatId ? terminals.get(planChatId) : null;
+      const card = plansRef.current.find((candidate) => candidate.id === activePlanIdRef.current)?.steps.find((step) => step.id === cardId);
+      if (!chat || !card) return;
+      terminals.setActive(chat.info.id);
+      setTerminalOpen(true);
+      terminals.addCardReference(chat.info.id, card);
+    },
+    [planChatId],
   );
 
   const handleRunCard = useCallback(
@@ -2511,6 +2527,7 @@ export default function App() {
               readOnly={canvasReadOnly}
               readOnlyLabel={canvasReadOnlyLabel}
               onRunCard={canRunCards ? handleRunCard : undefined}
+              onSendToChat={canRunCards && planChatId ? handleSendToChat : undefined}
               onFrameChange={setCanvasFrame}
               onViewportChange={setCanvasViewport}
               projectNames={projectNames}

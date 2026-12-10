@@ -34,6 +34,8 @@ export interface CardNodeData extends Record<string, unknown> {
   ready?: boolean;
   /** Starts the Run flow, or shows the card's terminal while it runs. */
   onRun?: (cardId: string) => void;
+  /** Set while the plan has an agent chat open. */
+  onSendToChat?: (cardId: string) => void;
 }
 
 const STATUS_STYLE: Record<string, { label: string; className: string; icon: React.ReactNode }> = {
@@ -145,7 +147,7 @@ function rgbOf(hex: string): string {
 
 /* ---- Main node ---- */
 function CardNode({ data, isConnectable }: NodeProps & { data: CardNodeData }) {
-  const { card, feedbackCount, planTitle, onFileClick, highlight, projectName, ready, onRun } = data;
+  const { card, feedbackCount, planTitle, onFileClick, highlight, projectName, ready, onRun, onSendToChat } = data;
   const runStatus = card.run?.status ?? "pending";
   const running = runStatus === "running";
 
@@ -204,8 +206,22 @@ function CardNode({ data, isConnectable }: NodeProps & { data: CardNodeData }) {
               {running ? <TerminalWindow size={11} /> : <Play size={9} weight="fill" />}
             </button>
           )}
-          <span className="opacity-0 transition-opacity group-hover/card:opacity-100 focus-within:opacity-100">
+          <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/card:opacity-100 focus-within:opacity-100">
             <CopyRef card={card} planTitle={planTitle} />
+            {onSendToChat && (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onSendToChat(card.id);
+                }}
+                title="Send to chat"
+                aria-label="Send to chat"
+                className="nodrag flex h-5 w-5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-white/25 transition-colors duration-150 hover:text-[#b69cff]"
+              >
+                <ChatCircle size={11} />
+              </button>
+            )}
           </span>
         </div>
       </div>
