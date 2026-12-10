@@ -1,106 +1,54 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CollabParticipant } from "../types";
 import Avatar from "./ui/Avatar";
+import DropdownMenu, { DropdownLabel } from "./ui/DropdownMenu";
 
 interface AvatarGroupProps {
   users: CollabParticipant[];
 }
 
+const MAX_VISIBLE = 3;
+
+function roleOf(user: CollabParticipant) {
+  return [user.isHost ? "Host" : null, user.isSelf ? "You" : null].filter(Boolean).join(" · ");
+}
+
+/**
+ * Who is on this plan, in a pill the height of the other toolbar controls:
+ * up to three faces, then a count. A click lists everyone.
+ */
 export default function AvatarGroup({ users }: AvatarGroupProps) {
   if (users.length === 0) return null;
-
-  const MAX_VISIBLE = 5;
-  const visibleUsers = users.slice(0, MAX_VISIBLE);
-  const hiddenUsers = users.slice(MAX_VISIBLE);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const tooltipRef = useRef<HTMLDivElement | null>(null);
-  const [hovered, setHovered] = useState<{
-    key: string;
-    label: string;
-    anchorX: number;
-  } | null>(null);
-  const [tooltipLeft, setTooltipLeft] = useState<number | null>(null);
-
-  const closeTooltip = () => {
-    setHovered(null);
-    setTooltipLeft(null);
-  };
-
-  const openTooltip = (key: string, label: string, element: HTMLElement) => {
-    if (!rootRef.current) return;
-    const rootRect = rootRef.current.getBoundingClientRect();
-    const rect = element.getBoundingClientRect();
-    setHovered({
-      key,
-      label,
-      anchorX: rect.left + rect.width / 2 - rootRect.left,
-    });
-  };
-
-  useLayoutEffect(() => {
-    if (!hovered || !tooltipRef.current || !rootRef.current) return;
-    const tooltipWidth = tooltipRef.current.offsetWidth;
-    const viewportPadding = 4;
-    const halfWidth = tooltipWidth / 2;
-    const maxWidth = rootRef.current.offsetWidth;
-    const clampedLeft = Math.min(Math.max(hovered.anchorX, viewportPadding + halfWidth), maxWidth - viewportPadding - halfWidth);
-    setTooltipLeft(clampedLeft);
-  }, [hovered]);
-
-  const hiddenUsersLabel = useMemo(() => hiddenUsers.map((user) => user.username).join(", "), [hiddenUsers]);
+  // You first, then the host, then everyone else.
+  const ordered = [...users].sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || Number(b.isHost) - Number(a.isHost));
+  const overflow = ordered.length > MAX_VISIBLE;
+  const visible = ordered.slice(0, overflow ? MAX_VISIBLE - 1 : MAX_VISIBLE);
+  const hidden = ordered.length - visible.length;
+  const label = ordered.length === 1 ? `${ordered[0].username}${roleOf(ordered[0]) ? ` · ${roleOf(ordered[0])}` : ""}` : `${ordered.length} people on this plan`;
 
   return (
-    <div ref={rootRef} className="relative flex items-center overflow-visible">
-      {visibleUsers.map((user, index) => {
-        return (
-          <div
-            key={user.sessionId}
-            className={`relative ${index > 0 ? "-ml-2.5" : ""}`}
-            onMouseEnter={(event) =>
-              openTooltip(
-                user.sessionId,
-                `${user.username}${user.isHost ? " · Host" : ""}${user.isSelf ? " · You" : ""}`,
-                event.currentTarget,
-              )
-            }
-            onMouseLeave={closeTooltip}
-            onFocus={(event) =>
-              openTooltip(
-                user.sessionId,
-                `${user.username}${user.isHost ? " · Host" : ""}${user.isSelf ? " · You" : ""}`,
-                event.currentTarget,
-              )
-            }
-            onBlur={closeTooltip}
-          >
-            <Avatar user={user} size="md" />
+    <DropdownMenu
+      align="right"
+      trigger={
+        <button type="button" className="fp-avatars" aria-label={label} title={label}>
+          {visible.map((user, index) => (
+            <span key={user.sessionId} className="fp-avatars-face" style={{ zIndex: visible.length - index }}>
+              <Avatar user={user} size="xs" />
+            </span>
+          ))}
+          {hidden > 0 && <span className="fp-avatars-more">+{hidden}</span>}
+        </button>
+      }
+    >
+      <DropdownLabel>{ordered.length === 1 ? "On this plan" : `${ordered.length} on this plan`}</DropdownLabel>
+      <div className="max-h-[280px] min-w-[220px] overflow-y-auto">
+        {ordered.map((user) => (
+          <div key={user.sessionId} className="flex items-center gap-2.5 rounded-[8px] px-2 py-1.5">
+            <Avatar user={user} size="xs" />
+            <span className="min-w-0 flex-1 truncate text-[12.5px] text-white/88">{user.username}</span>
+            {roleOf(user) && <span className="shrink-0 text-[11px] text-white/40">{roleOf(user)}</span>}
           </div>
-        );
-      })}
-      {hiddenUsers.length > 0 && (
-        <div
-          className="-ml-2.5"
-          onMouseEnter={(event) => openTooltip("hidden-users", hiddenUsersLabel, event.currentTarget)}
-          onMouseLeave={closeTooltip}
-          onFocus={(event) => openTooltip("hidden-users", hiddenUsersLabel, event.currentTarget)}
-          onBlur={closeTooltip}
-        >
-          <div className="grid h-8 w-8 min-h-8 min-w-8 place-items-center rounded-full border border-white/8 bg-[rgba(32,33,36,0.82)] text-[10px] font-semibold text-white/72 backdrop-blur-[20px] supports-[backdrop-filter]:backdrop-saturate-150">
-            +{hiddenUsers.length}
-          </div>
-        </div>
-      )}
-      {hovered && (
-        <div
-          ref={tooltipRef}
-          className="pointer-events-none absolute left-0 top-full z-30 mt-2 -translate-x-1/2 rounded-full border border-white/8 bg-[rgba(24,25,28,0.94)] px-2.5 py-1 text-[10px] font-medium text-white/72 shadow-[0_8px_24px_rgba(0,0,0,0.24)] whitespace-nowrap"
-          style={{
-            left: tooltipLeft ? `${tooltipLeft}px` : `${hovered.anchorX}px`,
-          }}
-        >
-          {hovered.label}
-        </div>
-      )}
-    </div>
+        ))}
+      </div>
+    </DropdownMenu>
   );
 }

@@ -4,11 +4,12 @@ import type { CollabParticipant, CollabProfile } from "../../types";
 
 interface AvatarProps {
   user: Pick<CollabParticipant, "username" | "avatarSeed"> | Pick<CollabProfile, "username" | "avatarSeed">;
-  size?: "sm" | "md" | "lg";
+  size?: "xs" | "sm" | "md" | "lg";
   className?: string;
 }
 
 const sizeClasses = {
+  xs: "w-6 h-6 min-w-6 min-h-6",
   sm: "w-7 h-7 min-w-7 min-h-7",
   md: "w-8 h-8 min-w-8 min-h-8",
   lg: "w-10 h-10 min-w-10 min-h-10",

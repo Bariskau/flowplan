@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import type { ChipVariant } from "../components/ui/Chip";
 import type { TagVariant } from "../components/ui/CardTag";
 

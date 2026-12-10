@@ -50,7 +50,6 @@ const baseSnapshot: SharedPlanSnapshot = {
         title: "Hello peer",
         description: "Testing P2P sync",
         type: "planning",
-        repo: "",
         files: [],
         dependencies: [],
         order: 0,

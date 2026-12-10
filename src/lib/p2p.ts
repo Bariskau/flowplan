@@ -117,12 +117,44 @@ function signalUrlForSession(session: CollabSession) {
   return url.toString();
 }
 
+/** A piece of a split message, or null for any other message. */
+function parseChunkMessage(raw: string): ChunkEnvelope | null {
+  if (!raw.startsWith('{"kind":"chunk"')) return null;
+  try {
+    const value = JSON.parse(raw);
+    return value && typeof value === "object" ? parseChunk(value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 function serializeDataEnvelope(envelope: DataEnvelope) {
   return JSON.stringify(envelope);
 }
 
-function deserializeDataEnvelope(raw: string) {
-  return JSON.parse(raw) as DataEnvelope;
+/** Parses and shape-checks a data-channel message; peers are not trusted. */
+function parseInboundEnvelope(raw: string): DataEnvelope | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== "object") return null;
+  const envelope = value as Record<string, unknown>;
+  if (typeof envelope.authorSessionId !== "string" || envelope.authorSessionId.length > 128) return null;
+  if (envelope.kind === "doc_state" || envelope.kind === "doc_update") {
+    return typeof envelope.update === "string" ? (envelope as unknown as DataEnvelope) : null;
+  }
+  if (envelope.kind === "cursor") {
+    const { x, y, active } = envelope;
+    const valid =
+      typeof x === "number" && Number.isFinite(x) &&
+      typeof y === "number" && Number.isFinite(y) &&
+      typeof active === "boolean";
+    return valid ? (envelope as unknown as DataEnvelope) : null;
+  }
+  return null;
 }
 
 function encodeUpdate(update: Uint8Array) {
@@ -149,9 +181,68 @@ const RECONNECT_BASE_MS = 600;
 const RECONNECT_CAP_MS = 60_000;
 const RECONNECT_JITTER_RATIO = 0.2;
 const MAX_DATA_CHANNEL_MESSAGE_BYTES = 256 * 1024;
+const ICE_RESTART_GRACE_MS = 4_000;
+const MAX_ICE_RESTARTS = 2;
 
 function byteLength(value: string) {
   return new TextEncoder().encode(value).byteLength;
+}
+
+/*
+ * A message over the data channel limit is sent as numbered pieces of its
+ * JSON text and put back together on arrival. Each piece is a small envelope
+ * of its own, so the size check on every message still holds.
+ */
+const CHUNK_CHARS = 60_000; // ≤ 180 KB even if every char took 3 bytes
+const MAX_CHUNKS = 160; // ~9.6 M chars: far above any real plan
+const MAX_ASSEMBLIES_PER_PEER = 4;
+const ASSEMBLY_TIMEOUT_MS = 30_000;
+
+type ChunkEnvelope = { kind: "chunk"; id: string; index: number; total: number; data: string };
+
+type Assembly = { total: number; parts: (string | undefined)[]; received: number; startedAt: number };
+
+export function splitIntoChunks(raw: string, id: string): ChunkEnvelope[] {
+  const total = Math.ceil(raw.length / CHUNK_CHARS);
+  return Array.from({ length: total }, (_, index) => ({
+    kind: "chunk" as const,
+    id,
+    index,
+    total,
+    data: raw.slice(index * CHUNK_CHARS, (index + 1) * CHUNK_CHARS),
+  }));
+}
+
+function parseChunk(value: Record<string, unknown>): ChunkEnvelope | null {
+  const { id, index, total, data } = value;
+  if (typeof id !== "string" || id.length > 64) return null;
+  if (typeof total !== "number" || !Number.isInteger(total) || total < 2 || total > MAX_CHUNKS) return null;
+  if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= total) return null;
+  if (typeof data !== "string" || data.length > CHUNK_CHARS) return null;
+  return { kind: "chunk", id, index, total, data };
+}
+
+/** Collects one peer's pieces; returns the whole text once the last piece lands. */
+export class ChunkAssembler {
+  private readonly assemblies = new Map<string, Assembly>();
+
+  add(chunk: ChunkEnvelope, now = Date.now()): string | null {
+    for (const [id, assembly] of this.assemblies) {
+      if (now - assembly.startedAt > ASSEMBLY_TIMEOUT_MS) this.assemblies.delete(id);
+    }
+    let assembly = this.assemblies.get(chunk.id);
+    if (!assembly) {
+      if (this.assemblies.size >= MAX_ASSEMBLIES_PER_PEER) return null;
+      assembly = { total: chunk.total, parts: new Array(chunk.total), received: 0, startedAt: now };
+      this.assemblies.set(chunk.id, assembly);
+    }
+    if (assembly.total !== chunk.total || assembly.parts[chunk.index] !== undefined) return null;
+    assembly.parts[chunk.index] = chunk.data;
+    assembly.received += 1;
+    if (assembly.received < assembly.total) return null;
+    this.assemblies.delete(chunk.id);
+    return assembly.parts.join("");
+  }
 }
 
 export class FlowPlanPeerSession {
@@ -166,10 +257,13 @@ export class FlowPlanPeerSession {
   private readonly onError?: Options["onError"];
   private readonly peers = new Map<string, RTCPeerConnection>();
   private readonly channels = new Map<string, RTCDataChannel>();
+  private readonly assemblers = new Map<string, ChunkAssembler>();
+  private readonly iceRestarts = new Map<string, number>();
   private readonly knownPeers = new Set<string>();
   private readonly pendingIceCandidates = new Map<string, RTCIceCandidateInit[]>();
   private readonly pendingIceTimers = new Map<string, number>();
   private ws: WebSocket | null = null;
+  private hostSessionId: string | null = null;
   private destroyed = false;
   private roomClosed = false;
   private reconnectAttempts = 0;
@@ -332,6 +426,7 @@ export class FlowPlanPeerSession {
         this.clearHeartbeatTimeout();
         return;
       case "presence": {
+        this.hostSessionId = message.hostSessionId;
         const participants = message.participants.map((participant) => ({
           ...participant,
           isSelf: participant.sessionId === this.session.selfSessionId,
@@ -388,6 +483,30 @@ export class FlowPlanPeerSession {
     });
   }
 
+  private isHosting() {
+    return this.session.status === "hosting";
+  }
+
+  /**
+   * Renegotiates a dropped connection over the same peer: the host sends a
+   * fresh offer with new ICE credentials. Only the host offers, as on join.
+   */
+  private async restartIce(peerId: string) {
+    const peer = this.peers.get(peerId);
+    if (!peer || this.destroyed || !this.isHosting()) return;
+    const attempts = (this.iceRestarts.get(peerId) ?? 0) + 1;
+    if (attempts > MAX_ICE_RESTARTS) return;
+    this.iceRestarts.set(peerId, attempts);
+    try {
+      this.updateTransportState({ peer: "connecting" });
+      const offer = await peer.createOffer({ iceRestart: true });
+      await peer.setLocalDescription(offer);
+      this.sendSignal(peerId, { type: "offer", sdp: offer.sdp });
+    } catch {
+      this.cleanupPeer(peerId);
+    }
+  }
+
   private createPeer(peerId: string) {
     let peer = this.peers.get(peerId);
     if (peer) return peer;
@@ -414,12 +533,20 @@ export class FlowPlanPeerSession {
         this.updateTransportState({
           peer: "connecting",
         });
+      } else if (peer?.connectionState === "disconnected") {
+        // Often a brief network change; give it a moment, then renegotiate.
+        window.setTimeout(() => {
+          if (this.peers.get(peerId) === peer && peer?.connectionState === "disconnected") void this.restartIce(peerId);
+        }, ICE_RESTART_GRACE_MS);
+      } else if (peer?.connectionState === "failed" && this.isHosting() && (this.iceRestarts.get(peerId) ?? 0) < MAX_ICE_RESTARTS) {
+        void this.restartIce(peerId);
       } else if (peer?.connectionState === "failed" || peer?.connectionState === "closed") {
         this.updateTransportState({
           peer: this.channels.size > 0 ? "connected" : "failed",
         });
         this.cleanupPeer(peerId);
       }
+      if (peer?.connectionState === "connected") this.iceRestarts.delete(peerId);
     };
     this.peers.set(peerId, peer);
     return peer;
@@ -445,14 +572,29 @@ export class FlowPlanPeerSession {
     channel.onmessage = (event) => {
       if (this.destroyed) return;
       try {
-        const envelope = deserializeDataEnvelope(String(event.data));
+        let raw = String(event.data);
+        if (byteLength(raw) > MAX_DATA_CHANNEL_MESSAGE_BYTES) return;
+        const chunk = parseChunkMessage(raw);
+        if (chunk) {
+          let assembler = this.assemblers.get(peerId);
+          if (!assembler) {
+            assembler = new ChunkAssembler();
+            this.assemblers.set(peerId, assembler);
+          }
+          const whole = assembler.add(chunk);
+          if (whole === null) return;
+          raw = whole;
+        }
+        const envelope = parseInboundEnvelope(raw);
+        if (!envelope) return;
+        // Only the host relays other peers' changes, so only the host may name
+        // another author. Anyone else is credited as themselves.
+        const authorSessionId = peerId === this.hostSessionId ? envelope.authorSessionId : peerId;
         if (envelope.kind === "doc_state" || envelope.kind === "doc_update") {
-          this.onDocUpdate(decodeUpdate(envelope.update), peerId, envelope.authorSessionId, envelope.kind);
+          this.onDocUpdate(decodeUpdate(envelope.update), peerId, authorSessionId, envelope.kind);
           return;
         }
-        if (envelope.kind === "cursor") {
-          this.onCursor({ x: envelope.x, y: envelope.y, active: envelope.active }, peerId, envelope.authorSessionId);
-        }
+        this.onCursor({ x: envelope.x, y: envelope.y, active: envelope.active }, peerId, authorSessionId);
       } catch (error) {
         if (this.destroyed) return;
         this.onError?.(error instanceof Error ? error.message : "Invalid peer data");
@@ -599,12 +741,16 @@ export class FlowPlanPeerSession {
   private sendDataEnvelope(peerId: string, channel: RTCDataChannel, envelope: DataEnvelope) {
     if (channel.readyState !== "open") return;
     const raw = serializeDataEnvelope(envelope);
-    if (byteLength(raw) > MAX_DATA_CHANNEL_MESSAGE_BYTES) {
-      this.onError?.(`Peer update too large to send directly (${peerId.slice(0, 8)}…)`);
+    const pieces =
+      byteLength(raw) > MAX_DATA_CHANNEL_MESSAGE_BYTES
+        ? splitIntoChunks(raw, crypto.randomUUID()).map((chunk) => JSON.stringify(chunk))
+        : [raw];
+    if (pieces.length > MAX_CHUNKS) {
+      this.onError?.(`Plan update too large to share (${Math.round(raw.length / 1_000_000)} MB)`);
       return;
     }
     try {
-      channel.send(raw);
+      for (const piece of pieces) channel.send(piece);
     } catch {
       this.cleanupPeer(peerId);
     }
@@ -647,6 +793,8 @@ export class FlowPlanPeerSession {
     this.flushIceCandidates(peerId);
     this.channels.get(peerId)?.close();
     this.channels.delete(peerId);
+    this.assemblers.delete(peerId);
+    this.iceRestarts.delete(peerId);
     this.peers.get(peerId)?.close();
     this.peers.delete(peerId);
     this.knownPeers.delete(peerId);

@@ -128,12 +128,12 @@ export const Md = React.memo(function Md({
           return (
             <code
               style={{
-                background: "rgba(255,255,255,0.06)",
+                background: "rgba(218,220,224,0.08)",
                 padding: "1px 5px",
-                borderRadius: 3,
+                borderRadius: 5,
                 fontFamily: T.m,
-                fontSize: "0.9em",
-                color: T.orange,
+                fontSize: "0.88em",
+                color: "#e8eaed",
               }}
             >
               {children}

@@ -1,8 +1,11 @@
 import React, { useMemo, useCallback, useRef, useEffect, useState } from "react";
+import { Sheet } from "./ui/Sheet";
 import {
   ReactFlow,
   Background,
   BackgroundVariant,
+  useStore,
+  useStoreApi,
   useNodesState,
   useEdgesState,
   ReactFlowProvider,
@@ -24,115 +27,167 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { toPng } from "html-to-image";
-import type { Card, FileChange } from "../types";
+import type { Card, DependencyKind, FileChange } from "../types";
+import { DEPENDENCY_KIND_LABEL, blockingDependencies, criticalPathEdges, dependencyKind } from "../lib/dependencies";
 import { formatCardRef } from "../lib/refs";
 import CardNode, { type CardNodeData } from "./CardNode";
 
-/* ---- Zoom button ---- */
-function ZoomBtn({
-  icon,
-  label,
-  onClick,
-  disabled = false,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-}) {
+
+/** Width of the sidebar lying over the canvas, from the shell's variable. */
+function sidebarInset(): number {
+  const shell = document.querySelector<HTMLElement>(".fp-shell");
+  return shell ? parseFloat(getComputedStyle(shell).getPropertyValue("--fp-sidebar-w")) || 0 : 0;
+}
+
+/** Width of the agent panel lying over the canvas's right edge. */
+function agentInset(): number {
+  const main = document.querySelector<HTMLElement>(".fp-main");
+  return main ? parseFloat(getComputedStyle(main).getPropertyValue("--fp-agent-over")) || 0 : 0;
+}
+
+/* ---- Dot grid ----
+   The same grid as Google Stitch's canvas (read from its bundle): React
+   Flow's dot Background with a 16px gap and 2px dots, scaled by a level that
+   jumps 4x as you zoom out (with 10% hysteresis so it doesn't flicker at a
+   boundary), #666 dots, and a second white copy of the grid shown only
+   through a radial mask that follows the pointer, fades in over 500ms and
+   out over 800ms once the pointer rests. */
+const GRID_LEVELS = [
+  { maxZoom: 0.023, gapMultiplier: 64 },
+  { maxZoom: 0.094, gapMultiplier: 16 },
+  { maxZoom: 0.375, gapMultiplier: 4 },
+  { maxZoom: Infinity, gapMultiplier: 1 },
+];
+const levelFor = (zoom: number) => {
+  const index = GRID_LEVELS.findIndex((level) => zoom <= level.maxZoom);
+  return index < 0 ? GRID_LEVELS.length - 1 : index;
+};
+const keepLevel = (zoom: number, current: number) => {
+  const level = GRID_LEVELS[current];
+  const previous = GRID_LEVELS[current - 1];
+  return (level && zoom > level.maxZoom * 1.1) || (previous && zoom < previous.maxZoom * 0.9) ? levelFor(zoom) : current;
+};
+const GLOW_RADIUS = 100;
+const GLOW_FADE_IN = 500;
+const GLOW_FADE_OUT = 800;
+const NO_MASK = "linear-gradient(transparent, transparent)";
+
+function DotGrid() {
+  const zoom = useStore((state) => state.transform[2]);
+  const [level, setLevel] = useState(() => levelFor(zoom));
+  const next = keepLevel(zoom, level);
+  if (next !== level) setLevel(next);
+  const { gapMultiplier } = GRID_LEVELS[next];
+  const gap = 16 * gapMultiplier;
+  const size = 2 * gapMultiplier;
   return (
-    <button
-      onClick={onClick}
-      title={label}
-      aria-label={label}
-      disabled={disabled}
-      className={`w-7 h-7 flex items-center justify-center rounded-full bg-transparent border-none transition-all duration-150 ${
-        disabled
-          ? "text-white/18 cursor-default"
-          : "text-white/50 cursor-pointer hover:bg-white/8 hover:text-white/90 active:bg-white/12 active:scale-95"
-      }`}
-    >
-      {icon}
-    </button>
+    <>
+      <Background variant={BackgroundVariant.Dots} gap={gap} size={size} color="#666" bgColor="#202124" />
+      <Background id="dot-glow-bg" className="dot-glow-bg" variant={BackgroundVariant.Dots} gap={gap} size={size} color="#fff" />
+      <DotGlow />
+    </>
   );
 }
 
-/* ---- Bright dots overlay: second Background layer, same viewport math as base ---- */
-const BG_GAP = 18;
-const BG_SIZE = 0.8;
-const BG_BRIGHT_SIZE = 1.05;
-
-function BrightDotsOverlay({ containerRef }: { containerRef: React.RefObject<HTMLDivElement> }) {
-  const [mask, setMask] = useState<{ x: number; y: number; visible: boolean }>({
-    x: -500,
-    y: -500,
-    visible: false,
-  });
-
+/** Lights the white grid under the pointer through a radial mask. */
+function DotGlow() {
+  const store = useStoreApi();
   useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
+    let layer: HTMLElement | null = null;
+    let rect: DOMRect | null = null;
+    let frame: number | null = null;
+    let glow: { x: number; y: number; alpha: number; lastMove: number; start: number } | null = null;
 
-    let fadeTimer: ReturnType<typeof setTimeout> | null = null;
-    let rafId: number | null = null;
-
-    const showAt = (x: number, y: number) => {
-      setMask({ x, y, visible: true });
-      if (fadeTimer) clearTimeout(fadeTimer);
-      fadeTimer = setTimeout(() => {
-        setMask((prev) => ({ ...prev, visible: false }));
-      }, 1500);
+    const find = () => {
+      if (layer?.isConnected) return layer;
+      rect = null;
+      layer = store.getState().domNode?.querySelector<HTMLElement>(".dot-glow-bg") ?? null;
+      if (layer) {
+        layer.style.maskImage = NO_MASK;
+        layer.style.webkitMaskImage = NO_MASK;
+        layer.style.opacity = "0";
+      }
+      return layer;
     };
-
+    const paint = () => {
+      const element = find();
+      if (!element) return;
+      if (!glow || glow.alpha <= 0.01) {
+        element.style.maskImage = NO_MASK;
+        element.style.webkitMaskImage = NO_MASK;
+        element.style.opacity = "0";
+        return;
+      }
+      const zoom = Math.max(store.getState().transform[2] || 1, 0.05);
+      const boost = Math.min(Math.max(Math.min(1 / zoom, 6), 1), 4);
+      const a = Math.min(glow.alpha * boost, 1);
+      const mask = `radial-gradient(circle ${GLOW_RADIUS}px at ${glow.x}px ${glow.y}px, rgba(0,0,0,${a}) 0%, rgba(0,0,0,${a * 0.8}) 25%, rgba(0,0,0,${a * 0.4}) 55%, transparent 100%)`;
+      element.style.opacity = "1";
+      element.style.maskImage = mask;
+      element.style.webkitMaskImage = mask;
+    };
+    const tick = () => {
+      if (!glow) {
+        frame = null;
+        return;
+      }
+      const now = performance.now();
+      const sinceMove = now - glow.lastMove;
+      const sinceStart = now - glow.start;
+      if (sinceStart < GLOW_FADE_IN) {
+        const t = sinceStart / GLOW_FADE_IN;
+        glow.alpha = 1 - (1 - t) * (1 - t);
+      } else if (sinceMove > 0) {
+        const t = Math.min(sinceMove / GLOW_FADE_OUT, 1);
+        glow.alpha = 1 - t * t;
+      }
+      paint();
+      if (glow.alpha > 0.01 || sinceStart < GLOW_FADE_IN) frame = requestAnimationFrame(tick);
+      else {
+        glow = null;
+        frame = null;
+        paint();
+      }
+    };
     const onMove = (event: MouseEvent) => {
-      if (rafId !== null) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        const rect = container.getBoundingClientRect();
-        showAt(event.clientX - rect.left, event.clientY - rect.top);
-      });
+      const element = find();
+      if (!element) return;
+      rect ??= element.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) return;
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const now = performance.now();
+      if (glow) Object.assign(glow, { x, y, lastMove: now });
+      else glow = { x, y, alpha: 0, lastMove: now, start: now };
+      frame ??= requestAnimationFrame(tick);
     };
-
-    const onLeave = () => {
-      if (fadeTimer) clearTimeout(fadeTimer);
-      setMask((prev) => ({ ...prev, visible: false }));
+    const forgetRect = () => {
+      rect = null;
     };
-
-    container.addEventListener("mousemove", onMove);
-    container.addEventListener("mouseleave", onLeave);
-
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("resize", forgetRect, { passive: true });
+    window.addEventListener("scroll", forgetRect, { passive: true, capture: true });
+    const observer = new ResizeObserver(forgetRect);
+    const startup = [0, 100, 300, 800].map((delay) =>
+      window.setTimeout(() => {
+        const element = find();
+        if (element) observer.observe(element);
+      }, delay),
+    );
     return () => {
-      container.removeEventListener("mousemove", onMove);
-      container.removeEventListener("mouseleave", onLeave);
-      if (fadeTimer) clearTimeout(fadeTimer);
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      startup.forEach(clearTimeout);
+      observer.disconnect();
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("resize", forgetRect);
+      window.removeEventListener("scroll", forgetRect, { capture: true });
+      if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [containerRef]);
-
-  const maskImage = `radial-gradient(circle 120px at ${mask.x}px ${mask.y}px, rgba(0,0,0,1) 0%, rgba(0,0,0,0) 100%)`;
-
-  return (
-    <Background
-      id="fp-bright-dots"
-      variant={BackgroundVariant.Dots}
-      gap={BG_GAP}
-      size={BG_BRIGHT_SIZE}
-      color="#ffffff"
-      bgColor="transparent"
-      className="pointer-events-none"
-      style={{
-        opacity: mask.visible ? 1 : 0,
-        transition: "opacity 0.6s ease",
-        filter: "drop-shadow(0 0 8px rgba(255,255,255,0.4))",
-        maskImage,
-        WebkitMaskImage: maskImage,
-      }}
-    />
-  );
+  }, [store]);
+  return null;
 }
 
-const CW = 240;
-const CH = 140;
+const CW = 272;
+const CH = 154;
 const GX = 60;
 const GY = 32;
 type FlowNode = Node<CardNodeData, "card">;
@@ -159,6 +214,12 @@ interface FlowCanvasProps {
   onViewportChange?: (viewport: FlowViewport | null) => void;
   readOnly?: boolean;
   readOnlyLabel?: string;
+  /** Project id → display name, for cards that name their own project. */
+  projectNames?: Record<string, string>;
+  /** Present only where cards can run (the desktop app, plans you own). */
+  onRunCard?: (cardId: string) => void;
+  /** Pastes a card into the plan's open agent chat; set only while one is open. */
+  onSendToChat?: (cardId: string) => void;
 }
 
 function areStringArraysEqual(prev: string[] = [], next: string[] = []) {
@@ -229,7 +290,14 @@ function areFlowCanvasPropsEqual(prev: FlowCanvasProps, next: FlowCanvasProps) {
   if (prev.onFrameChange !== next.onFrameChange) return false;
   if (prev.onViewportChange !== next.onViewportChange) return false;
   if (prev.readOnly !== next.readOnly || prev.readOnlyLabel !== next.readOnlyLabel) return false;
+  if (prev.onRunCard !== next.onRunCard) return false;
+  if (prev.onSendToChat !== next.onSendToChat) return false;
+  if (!next.cards.every((card) => projectNameOf(prev, card) === projectNameOf(next, card))) return false;
   return true;
+}
+
+function projectNameOf(props: Pick<FlowCanvasProps, "projectNames">, card: Card) {
+  return card.projectId ? props.projectNames?.[card.projectId] ?? "Unknown project" : undefined;
 }
 
 function isNodeDataEqual(prev: CardNodeData, next: CardNodeData) {
@@ -242,7 +310,11 @@ function isNodeDataEqual(prev: CardNodeData, next: CardNodeData) {
     prev.onFileClick === next.onFileClick &&
     prev.onEdit === next.onEdit &&
     prev.onDelete === next.onDelete &&
-    prev.highlight === next.highlight
+    prev.highlight === next.highlight &&
+    prev.projectName === next.projectName &&
+    prev.ready === next.ready &&
+    prev.onRun === next.onRun &&
+    prev.onSendToChat === next.onSendToChat
   );
 }
 
@@ -301,22 +373,43 @@ function computeLayout(cards: Card[]): Record<string, { x: number; y: number }> 
   return positions;
 }
 
-function cardsToEdges(cards: Card[]): Edge[] {
+/* Line style by kind: solid waits, dotted only informs, dashed shares a file. */
+const EDGE_DASH: Record<DependencyKind, string> = { blocks: "none", informs: "1.5 4", same_file: "6 4" };
+
+function cardsToEdges(cards: Card[], hovered: string | null): Edge[] {
   const edges: Edge[] = [];
+  const critical = criticalPathEdges(cards);
+  const titles = new Map(cards.map((card) => [card.id, card.title]));
   for (const card of cards) {
     for (const dep of card.dependencies) {
+      const id = `e-${dep}-${card.id}`;
+      const kind = dependencyKind(card, dep);
+      const reason = card.dependencyNotes?.[dep]?.reason?.trim();
+      const onPath = critical.has(id);
       edges.push({
-        id: `e-${dep}-${card.id}`,
+        id,
         source: dep,
         target: card.id,
         animated: false,
+        ariaLabel: `${titles.get(card.id) ?? card.id}: ${DEPENDENCY_KIND_LABEL[kind].toLowerCase()} ${titles.get(dep) ?? dep}${reason ? `, ${reason}` : ""}`,
         style: {
-          stroke: "#3f3f46",
-          strokeDasharray: "4 3",
-          strokeWidth: 1.5,
+          stroke: onPath ? "#80868b" : "#4a4d51",
+          strokeDasharray: EDGE_DASH[kind],
+          strokeLinecap: "round",
+          strokeWidth: onPath ? 1.9 : 1.5,
           cursor: "pointer",
         },
-        className: "hover:!stroke-fp-danger transition-colors",
+        className: "fp-edge hover:!stroke-fp-danger transition-colors",
+        ...(hovered === id
+          ? {
+              label: `${DEPENDENCY_KIND_LABEL[kind]}${reason ? ` · ${reason}` : ""} · click to unlink`,
+              labelStyle: { fill: "#e8eaed", fontSize: 11.5, fontWeight: 500 },
+              labelBgStyle: { fill: "rgba(32, 33, 36, 0.94)", stroke: "rgba(218, 220, 224, 0.14)" },
+              labelBgPadding: [8, 5] as [number, number],
+              labelBgBorderRadius: 8,
+              zIndex: 10,
+            }
+          : {}),
       });
     }
   }
@@ -324,6 +417,8 @@ function cardsToEdges(cards: Card[]): Edge[] {
 }
 
 const nodeTypes = { card: CardNode };
+/* Past this many cards, only those in view are drawn. */
+const VISIBLE_ONLY_ABOVE = 40;
 
 function FlowCanvasInner({
   cards,
@@ -345,8 +440,21 @@ function FlowCanvasInner({
   onViewportChange,
   readOnly = false,
   readOnlyLabel,
+  projectNames,
+  onRunCard,
+  onSendToChat,
 }: FlowCanvasProps) {
-  const { fitView, zoomIn, zoomOut, getNodes, getViewport } = useReactFlow();
+  const { fitView: rawFitView, zoomIn, zoomOut, getNodes, getViewport } = useReactFlow();
+  // The toolbar floats over the top of the canvas: keep cards clear of it.
+  const fitView = useCallback(
+    (options?: { duration?: number }) =>
+      rawFitView({
+        duration: options?.duration,
+        // The glass sidebar lies over the canvas's left edge.
+        padding: { top: "84px", bottom: "64px", left: `${sidebarInset() + 48}px`, right: `${agentInset() + 48}px` },
+      }),
+    [rawFitView],
+  );
   const hasFitView = useRef(false);
   const flowRef = useRef<HTMLDivElement>(null);
   const [ctxMenu, setCtxMenu] = useState<{
@@ -360,6 +468,9 @@ function FlowCanvasInner({
   const autoLayout = useMemo(() => computeLayout(cards), [cards]);
 
   const initialNodes = useMemo<FlowNode[]>(() => {
+    const finished = new Set(
+      cards.filter((card) => card.run?.status === "done" || card.run?.status === "skipped").map((card) => card.id),
+    );
     return cards.map((card) => {
       const pos = savedPositions[card.id] || autoLayout[card.id] || { x: 0, y: 0 };
       return {
@@ -376,10 +487,17 @@ function FlowCanvasInner({
           onEdit: readOnly ? undefined : onEditCard,
           onDelete: readOnly ? undefined : onDeleteCard,
           highlight: highlightMap[card.id] || null,
+          projectName: projectNameOf({ projectNames }, card),
+          ready: card.dependencies.length > 0 && blockingDependencies(card).every((id) => finished.has(id)),
+          onRun: readOnly ? undefined : onRunCard,
+          onSendToChat: readOnly ? undefined : onSendToChat,
         },
       };
     });
   }, [
+    onRunCard,
+    onSendToChat,
+    projectNames,
     cards,
     savedPositions,
     autoLayout,
@@ -394,7 +512,8 @@ function FlowCanvasInner({
     readOnly,
   ]);
 
-  const initialEdges = useMemo(() => cardsToEdges(cards), [cards]);
+  const [hoveredEdge, setHoveredEdge] = useState<string | null>(null);
+  const initialEdges = useMemo(() => cardsToEdges(cards, hoveredEdge), [cards, hoveredEdge]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
@@ -444,7 +563,7 @@ function FlowCanvasInner({
   useEffect(() => {
     if (!hasFitView.current && cards.length > 0) {
       hasFitView.current = true;
-      const t = setTimeout(() => fitView({ padding: 0.3, duration: 300 }), 50);
+      const t = setTimeout(() => fitView({ duration: 300 }), 50);
       return () => clearTimeout(t);
     }
   }, [planId, cards.length, fitView]);
@@ -524,7 +643,30 @@ function FlowCanvasInner({
     });
   }, [cards, planTitle, selectedNodeIds]);
 
+  // Big plans draw only the cards in view; an export needs all of them.
+  const [renderAll, setRenderAll] = useState(false);
+  const renderAllRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    renderAllRef.current?.();
+    renderAllRef.current = null;
+  }, [renderAll]);
+
   const createSvgBlob = useCallback(async () => {
+    if (!renderAll) {
+      await new Promise<void>((resolve) => {
+        renderAllRef.current = resolve;
+        setRenderAll(true);
+      });
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+    try {
+      return await exportImage();
+    } finally {
+      setRenderAll(false);
+    }
+  }, [renderAll]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const exportImage = useCallback(async () => {
     const viewportEl = flowRef.current?.querySelector<HTMLElement>(".react-flow__viewport");
     const flowNodes = getNodes();
     if (!viewportEl || flowNodes.length === 0) return null;
@@ -634,7 +776,7 @@ function FlowCanvasInner({
   }, [ctxMenu]);
 
   return (
-    <div ref={flowRef} className="w-full h-full relative">
+    <div ref={flowRef} className="fp-canvas w-full h-full relative">
       <ReactFlow<FlowNode, Edge>
         nodes={nodes}
         edges={edges}
@@ -646,12 +788,13 @@ function FlowCanvasInner({
         onPaneClick={handlePaneClick}
         onConnect={handleConnect}
         onEdgeClick={handleEdgeClick}
+        onEdgeMouseEnter={(_event, edge) => setHoveredEdge(edge.id)}
+        onEdgeMouseLeave={() => setHoveredEdge(null)}
         onSelectionChange={handleSelectionChange}
         onNodeContextMenu={handleNodeContextMenu}
         colorMode="dark"
-        fitView
-        fitViewOptions={{ padding: 0.3 }}
         minZoom={0.12}
+        onlyRenderVisibleElements={cards.length > VISIBLE_ONLY_ABOVE && !renderAll}
         connectionLineStyle={{
           stroke: "rgba(229, 231, 235, 0.92)",
           strokeWidth: 2.25,
@@ -663,14 +806,13 @@ function FlowCanvasInner({
         proOptions={{ hideAttribution: true }}
         style={{ background: "transparent" }}
       >
-        <Background variant={BackgroundVariant.Dots} gap={18} size={0.8} color="#5a5a5a" bgColor="#202124" />
-        <BrightDotsOverlay containerRef={flowRef} />
+        <DotGrid />
       </ReactFlow>
 
       {/* Context menu */}
       {ctxMenu && !readOnly && (
-        <div
-          className="absolute z-[50] min-w-[140px] rounded-2xl animate-ctx-menu bg-[rgba(32,33,36,0.85)] backdrop-blur-[40px] border border-white/10 p-1.5"
+        <Sheet
+          className=" absolute z-[50] min-w-[148px] rounded-[14px] animate-ctx-menu p-1.5"
           style={{ top: ctxMenu.top, left: ctxMenu.left, right: ctxMenu.right, bottom: ctxMenu.bottom }}
         >
           <button
@@ -695,39 +837,39 @@ function FlowCanvasInner({
             <Trash size={14} />
             <span>Delete</span>
           </button>
-        </div>
+        </Sheet>
       )}
 
       {/* Custom zoom controls */}
       {readOnlyLabel && (
-        <div className="absolute top-[14px] right-[14px] flex items-center gap-2 animate-zoom-in">
-          <div className="px-2.5 h-8 rounded-full border border-white/8 bg-[rgba(32,33,36,0.72)] backdrop-blur-[20px] inline-flex items-center text-[11px] font-medium text-white/65">
-            {readOnlyLabel}
-          </div>
+        // Below the toolbar, which floats over the top of the canvas.
+        <div className="pointer-events-none absolute left-1/2 top-[64px] z-[5] -translate-x-1/2 animate-zoom-in">
+          <Sheet className="inline-flex h-7 max-w-[calc(100vw-48px)] items-center gap-2 whitespace-nowrap rounded-full px-3 text-[11.5px] font-medium text-white/75">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#b69cff]" aria-hidden />
+            <span className="truncate">{readOnlyLabel}</span>
+            <span className="shrink-0 text-white/35">· read only</span>
+          </Sheet>
         </div>
       )}
 
-      <div
-        className="absolute flex items-center gap-0.5 p-1 rounded-full border border-white/8 bg-[rgba(32,33,36,0.72)] backdrop-blur-[20px] animate-zoom-in"
-        style={{ bottom: 14, left: "calc(var(--spacing-fp-sidebar) + var(--spacing-fp-gap) * 2 + 14px)" }}
-      >
-        <ZoomBtn
-          icon={<Minus size={14} weight="regular" />}
-          label="Zoom out"
-          onClick={() => zoomOut({ duration: 200 })}
-        />
-        <ZoomBtn
-          icon={<ArrowsOutCardinal size={14} weight="regular" />}
-          label="Fit view"
-          onClick={() => fitView({ padding: 0.3, duration: 300 })}
-        />
-        <ZoomBtn icon={<Plus size={14} weight="regular" />} label="Zoom in" onClick={() => zoomIn({ duration: 200 })} />
+      <div className="absolute bottom-3.5 z-[5] animate-zoom-in" style={{ left: "calc(var(--fp-sidebar-w, 0px) + 14px)" }}>
+        <div className="fp-tool-group" role="toolbar" aria-label="Zoom">
+          <button type="button" className="fp-tool-btn" aria-label="Zoom out" title="Zoom out" onClick={() => zoomOut({ duration: 200 })}>
+            <Minus size={14} />
+          </button>
+          <button type="button" className="fp-tool-btn" aria-label="Fit view" title="Fit view" onClick={() => fitView({ duration: 300 })}>
+            <ArrowsOutCardinal size={14} />
+          </button>
+          <button type="button" className="fp-tool-btn" aria-label="Zoom in" title="Zoom in" onClick={() => zoomIn({ duration: 200 })}>
+            <Plus size={14} />
+          </button>
+        </div>
       </div>
 
       {/* Multi-select action bar */}
       {!readOnly && selectedNodeIds.length > 0 && (
-        <div
-          className="absolute flex items-center gap-2 py-1.5 pl-3 pr-1.5 rounded-full border border-white/8 bg-[rgba(32,33,36,0.72)] backdrop-blur-[20px]  animate-slide-up"
+        <Sheet
+          className="fp-selection-bar absolute z-[6] flex items-center gap-2 py-1.5 pl-3 pr-1.5 rounded-full animate-slide-up"
           style={{ bottom: 14, right: 14 }}
         >
           <span className="text-[12px] text-white/60 font-medium">
@@ -747,7 +889,7 @@ function FlowCanvasInner({
           >
             <X size={13} weight="bold" />
           </button>
-        </div>
+        </Sheet>
       )}
     </div>
   );
