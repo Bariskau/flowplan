@@ -156,14 +156,17 @@ pre,.scroll{overflow-x:auto}
 .route ol::before{content:"";position:absolute;left:8px;top:10px;bottom:10px;width:2px;border-radius:2px;background:rgba(255,255,255,.07)}
 .route .fill{position:absolute;left:8px;top:10px;width:2px;height:0;border-radius:2px;background:var(--route);background-size:2px var(--rh,400px);transition:height .35s cubic-bezier(.32,.72,0,1)}
 .route li{position:relative}
-.route a{display:flex;align-items:center;gap:12px;padding:6px 0;text-decoration:none;font-size:13.5px;color:var(--ter);transition:color .15s}
-.route a::before{content:"";flex:none;width:10px;height:10px;margin-left:4px;border-radius:50%;background:var(--bg);box-shadow:inset 0 0 0 2px #3a3a42;transition:box-shadow .2s,background .2s;position:relative;z-index:1}
-.route a:hover{color:var(--ink)}
-.route a.past{color:var(--sec)}
-.route a.past::before{box-shadow:inset 0 0 0 2px #8b6dff}
-.route a.on{color:var(--ink);font-weight:550}
-.route a.on::before{background:#ff6b8f;box-shadow:0 0 0 3px rgba(255,79,154,.2)}
-.route .dl{margin:18px 0 0 26px}
+.route ol a{display:flex;align-items:center;gap:12px;padding:6px 0;text-decoration:none;font-size:13.5px;color:var(--ter);transition:color .15s}
+.route ol a::before{content:"";flex:none;width:10px;height:10px;margin-left:4px;border-radius:50%;background:var(--bg);box-shadow:inset 0 0 0 2px #3a3a42;transition:box-shadow .2s,background .2s;position:relative;z-index:1}
+.route ol a:hover{color:var(--ink)}
+.route ol a.past{color:var(--sec)}
+.route ol a.past::before{box-shadow:inset 0 0 0 2px #8b6dff}
+.route ol a.on{color:var(--ink);font-weight:550}
+.route ol a.on::before{background:#ff6b8f;box-shadow:0 0 0 3px rgba(255,79,154,.2)}
+.route-dl{display:flex;flex-direction:column;gap:6px;margin:22px 0 0 26px}
+.route-dl .btn{min-height:34px;padding:0 14px;font-size:13px;border-radius:10px;align-self:flex-start}
+.route-dl .btn svg{width:14px;height:14px}
+.route-dl small{font:500 11px var(--m);color:var(--ter)}
 .jump{display:none}
 @media (max-width:900px){
   .docs{grid-template-columns:1fr}
@@ -463,7 +466,7 @@ footer{border-top:1px solid var(--line);margin-top:20px}
   <aside class="route" aria-label="Guide">
     <h4>The route</h4>
     <ol><span class="fill"></span></ol>
-    <div class="dl"><a class="btn btn-ghost" href="#download" style="min-height:34px;font-size:13px">Download</a></div>
+    <div class="route-dl"><a class="btn btn-go" href="#download"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Download</a><small><span data-version>v1.3.2</span> · macOS, Ubuntu</small></div>
   </aside>
 
   <main>
