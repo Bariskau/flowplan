@@ -37,6 +37,7 @@ import EmptyStart from "./components/EmptyStart";
 import { getDefaultAgent, useDefaultAgent } from "./lib/defaultAgent";
 import { cardReference } from "./lib/cardRefs";
 import HistoryPanel from "./components/HistoryPanel";
+import { createWriteClock, takeBackAction } from "./lib/undoStack";
 import CodeViewer from "./components/CodeViewer";
 import NewPlanModal from "./components/NewPlanModal";
 import NewCardModal from "./components/NewCardModal";
@@ -498,6 +499,8 @@ export default function App() {
   const lastPeerSnapshotSignaturesRef = useRef<Record<string, string | null>>({});
   const lastLocalCollabSyncSignaturesRef = useRef<Record<string, string | null>>({});
   const pendingPlanMutationSignaturesRef = useRef<Record<string, string>>({});
+  const writeClockRef = useRef(createWriteClock());
+  const historyLoadGenerationRef = useRef(0);
 
   const invalidateUndoRedoStacks = useCallback(() => {
     lastUndoPreservingSignatureRef.current = null;
@@ -563,15 +566,17 @@ export default function App() {
   }, []);
 
   const markPendingPlanMutation = useCallback((planId: string, nextPlan: Plan, nextPositions: PlanPositions) => {
+    writeClockRef.current.tick();
     const signature = buildPlanSignature(nextPlan, nextPositions);
-    if (!signature) return;
+    if (!signature) return null;
     pendingPlanMutationSignaturesRef.current[planId] = signature;
+    return signature;
   }, []);
 
-  const clearPendingPlanMutation = useCallback((planId: string, expectedSignature?: string | null) => {
+  /** Clears the pending mark this write set, but not one a newer write set since. */
+  const clearPendingPlanMutation = useCallback((planId: string, expectedSignature: string | null) => {
     const currentSignature = pendingPlanMutationSignaturesRef.current[planId];
-    if (!currentSignature) return;
-    if (expectedSignature && currentSignature !== expectedSignature) return;
+    if (!currentSignature || currentSignature !== expectedSignature) return;
     delete pendingPlanMutationSignaturesRef.current[planId];
   }, []);
 
@@ -825,8 +830,14 @@ export default function App() {
     let alive = true;
     const poll = async () => {
       try {
+        const isStale = writeClockRef.current.start();
         const s = await api.fetchState();
         if (!alive) return;
+        // Read before a local write landed: it would put the old state back.
+        if (isStale()) {
+          setConnected(true);
+          return;
+        }
         const remoteSnapshots = Object.values(collabSessionsRef.current)
           .map((session) => session.snapshot)
           .filter((snapshot): snapshot is SharedPlanSnapshot => !!snapshot);
@@ -923,12 +934,14 @@ export default function App() {
     }
     let alive = true;
     const load = async () => {
+      const generation = historyLoadGenerationRef.current;
       try {
         const h = await api.fetchHistory(activePlanId, {
           limit: HISTORY_PAGE_LIMIT,
           base: apiBaseForPlan(activePlanId),
         });
-        if (!alive) return;
+        // Dropped if the history was cleared while this read was in flight.
+        if (!alive || generation !== historyLoadGenerationRef.current) return;
         setHistory(h.entries || []);
         setSelectedHistoryEntryId((prev) =>
           prev && !(h.entries || []).some((entry) => entry.id === prev) ? null : prev,
@@ -1458,6 +1471,7 @@ export default function App() {
       nextSelectedCardId: string | null,
       stackBehavior: UndoStackBehavior = "ignore",
     ) => {
+      writeClockRef.current.tick();
       const signature = buildPlanSignature(nextPlan, nextPositions);
       if (signature && stackBehavior === "preserve") {
         lastUndoPreservingSignatureRef.current = signature;
@@ -1480,6 +1494,16 @@ export default function App() {
     setUndoStack((prev) => keepLastUndoActions(prev, action));
     setRedoStack([]);
   }, []);
+
+  /** The write behind `action` failed: take that action back, never a newer one. */
+  const takeBackFailedAction = useCallback((action: UiUndoAction) => {
+    const next = takeBackAction(undoStackRef.current, action);
+    if (next === null) {
+      invalidateUndoRedoStacks();
+      return;
+    }
+    setUndoStack((prev) => takeBackAction(prev, action) ?? []);
+  }, [invalidateUndoRedoStacks]);
 
   const onFileClick = useCallback(
     (path: string, change: FileChange, cardId?: string) =>
@@ -1512,9 +1536,10 @@ export default function App() {
       const currentPlanId = activePlanIdRef.current;
       if (!currentPlanId) return;
       const currentPlan = plansRef.current.find((candidate) => candidate.id === currentPlanId) ?? null;
+      // Moving cards keeps the undo stack: undo merges positions into the
+      // current layout instead of restoring an old one.
+      const pendingSignature = currentPlan ? markPendingPlanMutation(currentPlanId, currentPlan, positions) : null;
       if (currentPlan) {
-        invalidateUndoRedoStacks();
-        markPendingPlanMutation(currentPlanId, currentPlan, positions);
         syncLocalSnapshotToCollab(currentPlanId, currentPlan, positions);
       }
       setPositions((prev) => {
@@ -1525,13 +1550,13 @@ export default function App() {
       api
         .savePositions(currentPlanId, positions, apiBaseForPlan(currentPlanId), sessionIdForPlan(currentPlanId))
         .then(() => {
-          clearPendingPlanMutation(currentPlanId);
+          clearPendingPlanMutation(currentPlanId, pendingSignature);
         })
         .catch(() => {
-          clearPendingPlanMutation(currentPlanId);
+          clearPendingPlanMutation(currentPlanId, pendingSignature);
         });
     },
-    [apiBaseForPlan, clearPendingPlanMutation, invalidateUndoRedoStacks, markPendingPlanMutation, sessionIdForPlan, syncLocalSnapshotToCollab],
+    [apiBaseForPlan, clearPendingPlanMutation, markPendingPlanMutation, sessionIdForPlan, syncLocalSnapshotToCollab],
   );
 
   const importPlan = useCallback(() => {
@@ -1610,6 +1635,7 @@ export default function App() {
   }, []);
 
   const handleDeletePlan = useCallback(async (id: string) => {
+    writeClockRef.current.tick();
     setPlans((prev) => prev.filter((p) => p.id !== id));
     setActivePlanId((prev) => (prev === id ? null : prev));
     setCollabSessions((prev) => {
@@ -1625,6 +1651,7 @@ export default function App() {
   }, [apiBaseForPlan, destroyCollabRoom, sessionIdForPlan]);
 
   const handleTogglePin = useCallback(async (id: string) => {
+    writeClockRef.current.tick();
     setPlans((prev) => prev.map((p) => (p.id === id ? { ...p, pinned: !p.pinned } : p)));
     api.togglePin(id, apiBaseForPlan(id), sessionIdForPlan(id)).catch(() => {});
   }, [apiBaseForPlan, sessionIdForPlan]);
@@ -2242,8 +2269,9 @@ export default function App() {
       const currentPositions = cloneValue(positionsRef.current[action.planId] ?? EMPTY_PLAN_POSITIONS);
       const nextPositions = mergeUndoPositions(action, direction, currentPositions);
       const nextSelectedCardId = direction === "undo" ? action.beforeSelectedCardId : action.afterSelectedCardId;
-      markPendingPlanMutation(action.planId, nextPlan, nextPositions);
+      const signature = markPendingPlanMutation(action.planId, nextPlan, nextPositions);
       applyLocalPlanSnapshot(action.planId, nextPlan, nextPositions, nextSelectedCardId, "preserve");
+      return signature;
     },
     [applyLocalPlanSnapshot, markPendingPlanMutation],
   );
@@ -2258,17 +2286,23 @@ export default function App() {
       return;
     }
     setUndoRedoBusy(true);
-    applyUndoableSnapshot(action, "undo");
+    const pendingSignature = applyUndoableSnapshot(action, "undo");
     setUndoStack((prev) => prev.slice(0, -1));
     setRedoStack((prev) => keepLastUndoActions(prev, action));
     try {
       await persistUndoableAction(action, "undo");
-      clearPendingPlanMutation(action.planId);
+      clearPendingPlanMutation(action.planId, pendingSignature);
     } catch {
-      clearPendingPlanMutation(action.planId);
-      applyUndoableSnapshot(action, "redo");
-      setRedoStack((prev) => prev.slice(0, -1));
-      setUndoStack((prev) => keepLastUndoActions(prev, action));
+      clearPendingPlanMutation(action.planId, pendingSignature);
+      const redoRest = takeBackAction(redoStackRef.current, action);
+      if (redoRest === null) {
+        // Newer actions were built on this one: neither stack is safe now.
+        invalidateUndoRedoStacks();
+      } else {
+        applyUndoableSnapshot(action, "redo");
+        setRedoStack((prev) => takeBackAction(prev, action) ?? []);
+        setUndoStack((prev) => keepLastUndoActions(prev, action));
+      }
       showToast("Undo failed", action.kind.replace("_", " "), true);
     } finally {
       setUndoRedoBusy(false);
@@ -2285,17 +2319,23 @@ export default function App() {
       return;
     }
     setUndoRedoBusy(true);
-    applyUndoableSnapshot(action, "redo");
+    const pendingSignature = applyUndoableSnapshot(action, "redo");
     setRedoStack((prev) => prev.slice(0, -1));
     setUndoStack((prev) => keepLastUndoActions(prev, action));
     try {
       await persistUndoableAction(action, "redo");
-      clearPendingPlanMutation(action.planId);
+      clearPendingPlanMutation(action.planId, pendingSignature);
     } catch {
-      clearPendingPlanMutation(action.planId);
-      applyUndoableSnapshot(action, "undo");
-      setUndoStack((prev) => prev.slice(0, -1));
-      setRedoStack((prev) => keepLastUndoActions(prev, action));
+      clearPendingPlanMutation(action.planId, pendingSignature);
+      const undoRest = takeBackAction(undoStackRef.current, action);
+      if (undoRest === null) {
+        // Newer actions were built on this one: neither stack is safe now.
+        invalidateUndoRedoStacks();
+      } else {
+        applyUndoableSnapshot(action, "undo");
+        setUndoStack((prev) => takeBackAction(prev, action) ?? []);
+        setRedoStack((prev) => keepLastUndoActions(prev, action));
+      }
       showToast("Redo failed", action.kind.replace("_", " "), true);
     } finally {
       setUndoRedoBusy(false);
@@ -2362,7 +2402,7 @@ export default function App() {
       ...buildUndoGuardContext(currentAId),
     };
 
-    markPendingPlanMutation(currentAId, afterPlan, afterPositions);
+    const pendingSignature = markPendingPlanMutation(currentAId, afterPlan, afterPositions);
     applyLocalPlanSnapshot(currentAId, cloneValue(afterPlan), cloneValue(afterPositions), action.afterSelectedCardId, "preserve");
     setFeedbacks((prev) => prev.filter((feedback) => feedback.cardId !== cardId));
     pushUndoAction(action);
@@ -2376,15 +2416,15 @@ export default function App() {
         currentActorId,
         currentActorAvatarSeed,
       );
-      clearPendingPlanMutation(currentAId);
+      clearPendingPlanMutation(currentAId, pendingSignature);
     } catch {
-      clearPendingPlanMutation(currentAId);
+      clearPendingPlanMutation(currentAId, pendingSignature);
       applyLocalPlanSnapshot(currentAId, cloneValue(beforePlan), cloneValue(beforePositions), action.beforeSelectedCardId, "preserve");
       setFeedbacks((prev) => [...prev, ...removedFeedbacks]);
-      setUndoStack((prev) => prev.slice(0, -1));
+      takeBackFailedAction(action);
       showToast("Delete failed", removedCard.title, true);
     }
-  }, [apiBaseForPlan, applyLocalPlanSnapshot, buildUndoGuardContext, clearPendingPlanMutation, currentActorAvatarSeed, currentActorId, markPendingPlanMutation, pushUndoAction, sessionIdForPlan, showToast]);
+  }, [apiBaseForPlan, applyLocalPlanSnapshot, buildUndoGuardContext, clearPendingPlanMutation, currentActorAvatarSeed, currentActorId, markPendingPlanMutation, pushUndoAction, sessionIdForPlan, showToast, takeBackFailedAction]);
 
   const handleConnectCards = useCallback(async (sourceId: string, targetId: string) => {
     const currentAId = activePlanIdRef.current;
@@ -2419,7 +2459,7 @@ export default function App() {
       ...buildUndoGuardContext(currentAId),
     };
 
-    markPendingPlanMutation(currentAId, afterPlan, beforePositions);
+    const pendingSignature = markPendingPlanMutation(currentAId, afterPlan, beforePositions);
     applyLocalPlanSnapshot(currentAId, cloneValue(afterPlan), cloneValue(beforePositions), action.afterSelectedCardId, "preserve");
     pushUndoAction(action);
     try {
@@ -2433,14 +2473,14 @@ export default function App() {
         currentActorId,
         currentActorAvatarSeed,
       );
-      clearPendingPlanMutation(currentAId);
+      clearPendingPlanMutation(currentAId, pendingSignature);
     } catch {
-      clearPendingPlanMutation(currentAId);
+      clearPendingPlanMutation(currentAId, pendingSignature);
       applyLocalPlanSnapshot(currentAId, cloneValue(beforePlan), cloneValue(beforePositions), action.beforeSelectedCardId, "preserve");
-      setUndoStack((prev) => prev.slice(0, -1));
+      takeBackFailedAction(action);
       showToast("Dependency add failed", targetCard.title, true);
     }
-  }, [apiBaseForPlan, applyLocalPlanSnapshot, buildUndoGuardContext, clearPendingPlanMutation, currentActorAvatarSeed, currentActorId, markPendingPlanMutation, pushUndoAction, sessionIdForPlan, showToast]);
+  }, [apiBaseForPlan, applyLocalPlanSnapshot, buildUndoGuardContext, clearPendingPlanMutation, currentActorAvatarSeed, currentActorId, markPendingPlanMutation, pushUndoAction, sessionIdForPlan, showToast, takeBackFailedAction]);
 
   const handleDisconnectCards = useCallback(async (sourceId: string, targetId: string) => {
     const currentAId = activePlanIdRef.current;
@@ -2475,7 +2515,7 @@ export default function App() {
       ...buildUndoGuardContext(currentAId),
     };
 
-    markPendingPlanMutation(currentAId, afterPlan, beforePositions);
+    const pendingSignature = markPendingPlanMutation(currentAId, afterPlan, beforePositions);
     applyLocalPlanSnapshot(currentAId, cloneValue(afterPlan), cloneValue(beforePositions), action.afterSelectedCardId, "preserve");
     pushUndoAction(action);
     try {
@@ -2489,14 +2529,14 @@ export default function App() {
         currentActorId,
         currentActorAvatarSeed,
       );
-      clearPendingPlanMutation(currentAId);
+      clearPendingPlanMutation(currentAId, pendingSignature);
     } catch {
-      clearPendingPlanMutation(currentAId);
+      clearPendingPlanMutation(currentAId, pendingSignature);
       applyLocalPlanSnapshot(currentAId, cloneValue(beforePlan), cloneValue(beforePositions), action.beforeSelectedCardId, "preserve");
-      setUndoStack((prev) => prev.slice(0, -1));
+      takeBackFailedAction(action);
       showToast("Dependency remove failed", targetCard.title, true);
     }
-  }, [apiBaseForPlan, applyLocalPlanSnapshot, buildUndoGuardContext, clearPendingPlanMutation, currentActorAvatarSeed, currentActorId, markPendingPlanMutation, pushUndoAction, sessionIdForPlan, showToast]);
+  }, [apiBaseForPlan, applyLocalPlanSnapshot, buildUndoGuardContext, clearPendingPlanMutation, currentActorAvatarSeed, currentActorId, markPendingPlanMutation, pushUndoAction, sessionIdForPlan, showToast, takeBackFailedAction]);
 
   const canvasCards = historySnapshot?.cards ?? steps;
   const canvasFeedbackCounts = historySnapshot ? EMPTY_FEEDBACK_COUNTS : feedbackCountMap;
@@ -2831,11 +2871,18 @@ export default function App() {
             }}
             onClear={async () => {
               if (activePlanId) {
-                await api.clearHistory(
-                  activePlanId,
-                  apiBaseForPlan(activePlanId),
-                  sessionIdForPlan(activePlanId),
-                );
+                historyLoadGenerationRef.current += 1;
+                try {
+                  await api.clearHistory(
+                    activePlanId,
+                    apiBaseForPlan(activePlanId),
+                    sessionIdForPlan(activePlanId),
+                  );
+                } catch {
+                  showToast("Clear history failed", "", true);
+                  return;
+                }
+                historyLoadGenerationRef.current += 1;
                 setHistory([]);
                 setSelectedHistoryEntryId(null);
                 setOldCard(null);
@@ -2923,7 +2970,7 @@ export default function App() {
                 ...cloneValue(beforePlan),
                 steps: beforePlan.steps.map((candidate) => (candidate.id === cid ? nextCard : cloneValue(candidate))),
               };
-              markPendingPlanMutation(pid, optimisticPlan, currentPositions);
+              const pendingSignature = markPendingPlanMutation(pid, optimisticPlan, currentPositions);
               applyLocalPlanSnapshot(pid, optimisticPlan, currentPositions, cid, "invalidate");
               try {
                 await api.updateCard(
@@ -2936,9 +2983,9 @@ export default function App() {
                   currentActorId,
                   currentActorAvatarSeed,
                 );
-                clearPendingPlanMutation(pid);
+                clearPendingPlanMutation(pid, pendingSignature);
               } catch {
-                clearPendingPlanMutation(pid);
+                clearPendingPlanMutation(pid, pendingSignature);
                 applyLocalPlanSnapshot(pid, beforePlan, currentPositions, cid, "ignore");
               }
             }}
@@ -3006,7 +3053,7 @@ export default function App() {
                   : cloneValue(step),
               ),
             };
-            markPendingPlanMutation(activePlanId, optimisticPlan, currentPositions);
+            const pendingSignature = markPendingPlanMutation(activePlanId, optimisticPlan, currentPositions);
             applyLocalPlanSnapshot(activePlanId, optimisticPlan, currentPositions, codeViewer.cardId, "invalidate");
             try {
               await api.updateCard(
@@ -3019,10 +3066,10 @@ export default function App() {
                 currentActorId,
                 currentActorAvatarSeed,
               );
-              clearPendingPlanMutation(activePlanId);
+              clearPendingPlanMutation(activePlanId, pendingSignature);
               showToast("Saved", filePath);
             } catch (error) {
-              clearPendingPlanMutation(activePlanId);
+              clearPendingPlanMutation(activePlanId, pendingSignature);
               applyLocalPlanSnapshot(activePlanId, beforePlan, currentPositions, codeViewer.cardId, "ignore");
               showToast("Save failed", filePath, true);
               throw error;
