@@ -185,7 +185,7 @@ function normalizePlan(plan: Plan | null) {
         .sort()
         .map((path) => {
           const change = card.fileChanges?.[path];
-          return [path, change ? { content: change.content, language: change.language, changeType: change.changeType } : null];
+          return [path, change ?? null];
         }),
     })),
   };
@@ -2286,6 +2286,41 @@ export default function App() {
   const canvasPositions = historySnapshot?.positions ?? savedPositions;
   const canvasPlanTitle = historySnapshot?.title ?? plan?.title ?? "";
   const canvasPlanId = historySnapshot?.id ?? plan?.id ?? "";
+  const handleAddFeedback = async (c: string, t: string, x: string) => {
+    try {
+      const result = await api.addFeedback(
+        c,
+        t as any,
+        x,
+        profile.userId,
+        profile.username,
+        profile.avatarSeed,
+      );
+      const nextFeedback: Feedback = {
+        id: result.id,
+        cardId: c,
+        type: t as Feedback["type"],
+        text: x,
+        answer: null,
+        timestamp: Date.now(),
+        read: false,
+        ownerUserId: profile.userId,
+        ownerUsername: profile.username,
+        ownerAvatarSeed: profile.avatarSeed,
+      };
+      const nextFeedbacks = [...feedbacksRef.current, nextFeedback];
+      setFeedbacks(nextFeedbacks);
+      if (plan) {
+        syncLocalSnapshotToCollab(
+          plan.id,
+          plan,
+          positionsRef.current[plan.id] ?? EMPTY_PLAN_POSITIONS,
+          feedbacksForPlan(plan, nextFeedbacks),
+        );
+      }
+    } catch {}
+  };
+
   const canvasReadOnly = !!historySnapshot;
   // Cards run on the machine that owns the plan: not in the browser, and not
   // for someone who joined another person's room.
@@ -2580,40 +2615,7 @@ export default function App() {
             }
             feedbacks={feedbacks.filter((f) => f.cardId === selectedCard.id)}
             onClose={() => setSelectedCardId(null)}
-            onAddFeedback={async (c, t, x) => {
-              try {
-                const result = await api.addFeedback(
-                  c,
-                  t as any,
-                  x,
-                  profile.userId,
-                  profile.username,
-                  profile.avatarSeed,
-                );
-                const nextFeedback: Feedback = {
-                  id: result.id,
-                  cardId: c,
-                  type: t as Feedback["type"],
-                  text: x,
-                  answer: null,
-                  timestamp: Date.now(),
-                  read: false,
-                  ownerUserId: profile.userId,
-                  ownerUsername: profile.username,
-                  ownerAvatarSeed: profile.avatarSeed,
-                };
-                const nextFeedbacks = [...feedbacksRef.current, nextFeedback];
-                setFeedbacks(nextFeedbacks);
-                if (plan) {
-                  syncLocalSnapshotToCollab(
-                    plan.id,
-                    plan,
-                    positionsRef.current[plan.id] ?? EMPTY_PLAN_POSITIONS,
-                    feedbacksForPlan(plan, nextFeedbacks),
-                  );
-                }
-              } catch {}
-            }}
+            onAddFeedback={(c, t, x) => void handleAddFeedback(c, t, x)}
             onDeleteFeedback={async (id) => {
               try {
                 await api.deleteFeedback(id);
@@ -2685,6 +2687,20 @@ export default function App() {
           key={`${codeViewer.cardId}:${codeViewer.path}`}
           path={codeViewer.path}
           change={codeViewer.change}
+          planId={activePlanId ?? undefined}
+          cardId={codeViewer.cardId || undefined}
+          onAskForCode={
+            canvasReadOnly
+              ? undefined
+              : (filePath, change) => {
+                  void handleAddFeedback(
+                    codeViewer.cardId,
+                    "directive",
+                    `Write the code for \`${filePath}\`${change.summary ? ` (${change.summary})` : ""}. Use set_file_change with before/after hunks copied from the current file, or the full content for a new file.`,
+                  ).then(() => showToast("Asked the agent", filePath));
+                  setCodeViewer(null);
+                }
+          }
           onClose={() => setCodeViewer(null)}
           onSave={async (filePath, newContent) => {
             if (!activePlanId || !codeViewer.cardId) throw new Error("Missing active plan");

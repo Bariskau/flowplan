@@ -1,6 +1,7 @@
 mod agents;
 mod commands;
 mod execute;
+mod file_changes;
 mod projects;
 mod pty;
 mod runs;
@@ -130,6 +131,7 @@ fn main() {
             execute::live_session_count,
             execute::reveal_path,
             execute::open_external_url,
+            file_changes::resolve_file_change,
         ])
         .setup(move |app| {
             app.handle()

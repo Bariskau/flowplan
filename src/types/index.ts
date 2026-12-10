@@ -1,7 +1,35 @@
+export interface Hunk {
+  /** A line that identifies where the edit goes (e.g. a function signature). */
+  anchor?: string | null;
+  startLine?: number | null;
+  /** Exact current text being replaced; present for diff-level changes. */
+  before?: string | null;
+  after: string;
+  note?: string | null;
+}
+
+export type ChangeType = "create" | "edit" | "delete" | "rename";
+export type ChangeLevel = "intent" | "snippet" | "diff" | "full";
+
 export interface FileChange {
+  /** Whole proposed file; empty when described by hunks or only a summary. */
   content: string;
   language: string;
-  changeType: string;
+  changeType: ChangeType | string;
+  summary?: string;
+  rationale?: string | null;
+  oldPath?: string | null;
+  hunks?: Hunk[];
+  baseHash?: string | null;
+}
+
+export interface ResolvedChange {
+  unavailable?: string | null;
+  exists: boolean;
+  current?: string | null;
+  drifted: boolean;
+  hunks: { line?: number | null; found: boolean }[];
+  patched?: string | null;
 }
 
 export interface Card {

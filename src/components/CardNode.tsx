@@ -8,6 +8,7 @@ import { Folders, File, Copy, MagnifyingGlass, Compass, Plus, PencilSimple, Flas
 import CardTag from "./ui/CardTag";
 import FileTag from "./ui/FileTag";
 import { TYPE_TAG_VARIANT, TYPE_BG } from "../lib/cardTypes";
+import { changeLevel, levelSummary, normalizeChangeType } from "../lib/fileChanges";
 
 export const CW = 240;
 export const CH = 150;
@@ -123,7 +124,7 @@ function ChangeDot({ changeType }: { changeType?: string }) {
   return (
     <span
       className={`inline-block w-1 h-1 rounded-full mr-[3px] shrink-0 ${
-        changeType === "create" ? "bg-fp-success" : changeType === "delete" ? "bg-fp-danger" : "bg-fp-orange"
+        changeType === "create" ? "bg-fp-success" : changeType === "delete" ? "bg-fp-danger" : changeType === "rename" ? "bg-fp-purple" : "bg-fp-orange"
       }`}
     />
   );
@@ -146,6 +147,10 @@ function CardNode({ data, selected, isConnectable }: NodeProps & { data: CardNod
       ? card.description.slice(0, 900) + "\u2026"
       : card.description || "";
 
+  const changedCount = Object.keys(card.fileChanges ?? {}).length;
+  const changeSummary = changedCount
+    ? `${changedCount} file${changedCount === 1 ? "" : "s"} · ${levelSummary(card.fileChanges)}`
+    : "";
   const visibleFiles = card.files.slice(0, 3);
   const extraCount = card.files.length - 3;
 
@@ -235,15 +240,21 @@ function CardNode({ data, selected, isConnectable }: NodeProps & { data: CardNod
               return (
                 <FileTag
                   key={f}
-                  dot={<ChangeDot changeType={change?.changeType} />}
+                  dot={<ChangeDot changeType={change ? normalizeChangeType(change.changeType) : undefined} />}
                   icon={<File size={9} weight="regular" className="opacity-40" />}
                   onClick={change ? () => onFileClick(f, change) : undefined}
+                  className={change && changeLevel(change) === "intent" ? "!border-dashed !border-white/15" : ""}
                 >
                   {fileName}
                 </FileTag>
               );
             })}
             {extraCount > 0 && <span className="text-[9px] text-white/25 px-1 self-center">+{extraCount}</span>}
+          </div>
+        )}
+        {changeSummary && (
+          <div className="text-[9.5px] text-white/30 tracking-[0.01em]" title="Proposed changes by detail level">
+            {changeSummary}
           </div>
         )}
 

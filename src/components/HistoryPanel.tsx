@@ -1,3 +1,4 @@
+import { changeLevel } from "../lib/fileChanges";
 import { useMemo } from "react";
 import {
   ClockCounterClockwise,
@@ -186,6 +187,18 @@ function isDependencyOnlyChange(change: HistoryChange) {
     change.fileChangesUpdated.length === 0 &&
     (change.dependenciesAdded.length > 0 || change.dependenciesRemoved.length > 0)
   );
+}
+
+/** "api.ts intent → diff", or "api.ts removed" for one updated file. */
+function fileChangeLabel(change: HistoryChange, path: string) {
+  const name = path.split("/").pop() || path;
+  const before = change.before?.fileChanges?.[path];
+  const after = change.after?.fileChanges?.[path];
+  if (!after) return `${name} removed`;
+  const next = changeLevel(after);
+  if (!before) return `${name} ${next}`;
+  const previous = changeLevel(before);
+  return previous === next ? `${name} ${next}` : `${name} ${previous} → ${next}`;
 }
 
 function rangeLabel(entries: HistoryEntry[]) {
@@ -440,8 +453,13 @@ function HistoryPanel({
                                     {change.filesRemoved.length > 0 && (
                                       <CardTag variant="danger">-{change.filesRemoved.length} files</CardTag>
                                     )}
-                                    {change.fileChangesUpdated.length > 0 && (
-                                      <CardTag variant="warning">{change.fileChangesUpdated.length} previews</CardTag>
+                                    {change.fileChangesUpdated.slice(0, 3).map((path) => (
+                                      <CardTag key={path} variant="warning">
+                                        {fileChangeLabel(change, path)}
+                                      </CardTag>
+                                    ))}
+                                    {change.fileChangesUpdated.length > 3 && (
+                                      <CardTag variant="warning">+{change.fileChangesUpdated.length - 3} files</CardTag>
                                     )}
                                   </div>
                                 )}

@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useRef } from "react";
+import { changeLevel, changeStats, levelSummary, LEVEL_HINT, LEVEL_LABEL, normalizeChangeType } from "../lib/fileChanges";
 import {
   Folders,
-  File,
   X,
   PencilSimple,
   Trash,
@@ -44,6 +44,101 @@ interface DetailDrawerProps {
   runSection?: React.ReactNode;
 }
 
+/* ---- Changes list ---- */
+const CHANGE_MARK: Record<string, { letter: string; className: string; label: string }> = {
+  create: { letter: "A", className: "text-fp-success bg-fp-success/10", label: "New file" },
+  edit: { letter: "M", className: "text-fp-warning bg-fp-warning/10", label: "Edited" },
+  delete: { letter: "D", className: "text-fp-danger bg-fp-danger/10", label: "Deleted" },
+  rename: { letter: "R", className: "text-fp-purple bg-fp-purple/10", label: "Renamed" },
+};
+
+const LEVEL_PILL: Record<string, string> = {
+  intent: "text-white/45 ring-white/12",
+  snippet: "text-[#93c5fd] ring-[#60a5fa]/25",
+  diff: "text-fp-accent ring-fp-accent/25",
+  full: "text-fp-success ring-fp-success/25",
+};
+
+function ChangesSection({ card, onFileClick }: { card: Card; onFileClick: (path: string, change: FileChange) => void }) {
+  const changes = card.fileChanges ?? {};
+  const changed = Object.keys(changes).sort();
+  const referenced = card.files.filter((path) => !changes[path]);
+  return (
+    <div className="p-3 border-b border-fp-border">
+      <div className="mb-2 flex items-baseline gap-2">
+        <span className="text-[10px] font-mono uppercase tracking-wider text-fp-dim">Changes</span>
+        {changed.length > 0 && <span className="text-[10.5px] text-white/30">{levelSummary(changes)}</span>}
+      </div>
+      {changed.length > 0 ? (
+        <div className="flex flex-col gap-1">
+          {changed.map((path) => {
+            const change = changes[path];
+            const type = normalizeChangeType(change.changeType);
+            const mark = CHANGE_MARK[type];
+            const level = changeLevel(change);
+            const stats = changeStats(change);
+            const slash = path.lastIndexOf("/");
+            return (
+              <button
+                key={path}
+                type="button"
+                onClick={() => onFileClick(path, change)}
+                className="group flex w-full flex-col gap-0.5 rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-left transition-colors hover:border-white/[0.06] hover:bg-white/[0.03]"
+              >
+                <span className="flex w-full items-center gap-2">
+                  <span
+                    className={`flex h-[16px] w-[16px] shrink-0 items-center justify-center rounded-[5px] font-mono text-[9.5px] font-bold ${mark.className}`}
+                    title={mark.label}
+                  >
+                    {mark.letter}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]" title={path}>
+                    <span className="text-white/35">{slash >= 0 ? path.slice(0, slash + 1) : ""}</span>
+                    <span className="text-white/85">{slash >= 0 ? path.slice(slash + 1) : path}</span>
+                  </span>
+                  {stats && (stats.added > 0 || stats.removed > 0) && (
+                    <span className="shrink-0 font-mono text-[10px]">
+                      <span className="text-fp-success">+{stats.added}</span>{" "}
+                      <span className="text-fp-danger">−{stats.removed}</span>
+                    </span>
+                  )}
+                  <span
+                    className={`shrink-0 rounded-full px-1.5 py-[1px] text-[9.5px] font-medium ring-1 ring-inset ${LEVEL_PILL[level]} ${level === "intent" ? "ring-dashed" : ""}`}
+                    title={LEVEL_HINT[level]}
+                  >
+                    {LEVEL_LABEL[level]}
+                  </span>
+                </span>
+                {change.summary && (
+                  <span className="pl-6 text-[11.5px] leading-snug text-white/50 line-clamp-2">{change.summary}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        referenced.length === 0 && <div className="text-xs text-fp-dim italic">No files</div>
+      )}
+      {referenced.length > 0 && (
+        <div className={changed.length ? "mt-2.5" : ""}>
+          <div className="mb-1 text-[10.5px] text-white/30">Reads</div>
+          <div className="flex flex-wrap gap-1">
+            {referenced.map((path) => (
+              <span
+                key={path}
+                title={path}
+                className="max-w-[220px] truncate rounded-md bg-white/[0.035] px-1.5 py-0.5 font-mono text-[10.5px] text-white/50"
+              >
+                {path.split("/").pop() || path}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ---- Type icon helper ---- */
 function typeIcon(type: string) {
   const props = { size: 12, weight: "regular" as const };
@@ -64,12 +159,6 @@ function typeIcon(type: string) {
 }
 
 /* ---- Change type → Chip variant ---- */
-const CHANGE_CHIP: Record<string, { label: string; variant: ChipVariant }> = {
-  create: { label: "CREATE", variant: "success" },
-  edit: { label: "EDIT", variant: "warning" },
-  delete: { label: "DELETE", variant: "danger" },
-};
-
 /* ---- Feedback Protocol card colors ---- */
 const FB_CARD: Record<string, { gradientFrom: string; gradientTo: string; color: string }> = {
   question: { gradientFrom: "rgba(66,133,244,0.03)", gradientTo: "rgba(66,133,244,0.015)", color: "#4285f4" },
@@ -470,38 +559,8 @@ function DetailDrawer({
               )}
             </div>
 
-            {/* Files */}
-            <div className="p-3 border-b border-fp-border">
-              <div className="text-[10px] font-mono uppercase tracking-wider text-fp-dim mb-1.5">
-                Files
-                {card.files.length > 0 && <span className="ml-1.5 text-fp-dim/50">({card.files.length})</span>}
-              </div>
-              {card.files.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {card.files.map((f) => {
-                    const change = card.fileChanges?.[f];
-                    const fileName = f.split("/").pop() || f;
-                    const chipVariant = change
-                      ? (CHANGE_CHIP[change.changeType] || CHANGE_CHIP.edit).variant
-                      : ("default" as ChipVariant);
-                    return (
-                      <Chip
-                        key={f}
-                        variant={chipVariant}
-                        size="sm"
-                        icon={<File size={12} />}
-                        onClick={change ? () => onFileClick(f, change) : undefined}
-                        className="!lowercase !tracking-normal font-mono max-w-[200px]"
-                      >
-                        {fileName}
-                      </Chip>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="text-xs text-fp-dim italic">No files</div>
-              )}
-            </div>
+            {/* Changes */}
+            <ChangesSection card={card} onFileClick={onFileClick} />
 
             {/* Feedback Section */}
             <div className="p-3">

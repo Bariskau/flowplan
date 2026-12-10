@@ -72,12 +72,108 @@ pub struct Plan {
     pub project_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+/// One located edit inside a file.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Hunk {
+    /// A line that identifies where the edit goes, such as a function
+    /// signature. Used when `before` is not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<String>,
+    /// 1-based line where the edit starts in the current file, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_line: Option<u32>,
+    /// The exact current text being replaced. With it, FlowPlan can show a
+    /// real diff against the file on disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// The new text.
+    #[serde(default)]
+    pub after: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// A proposed change to one file, at whatever detail the agent has:
+/// a sentence (intent), snippets, before/after hunks (diff), or the whole
+/// file (full). The detail level is derived, never stored.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChange {
+    /// Whole proposed file. Empty when the change is described by hunks or
+    /// only by its summary.
+    #[serde(default)]
     pub content: String,
+    #[serde(default)]
     pub language: String,
+    #[serde(default = "default_change_type")]
     pub change_type: String,
+    /// One sentence: what changes in this file.
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
+    /// Previous path, for renames.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hunks: Vec<Hunk>,
+    /// sha256 of the file when the change was planned, to notice drift.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_hash: Option<String>,
+}
+
+fn default_change_type() -> String {
+    "edit".to_string()
+}
+
+impl Default for FileChange {
+    fn default() -> Self {
+        Self {
+            content: String::new(),
+            language: String::new(),
+            change_type: default_change_type(),
+            summary: String::new(),
+            rationale: None,
+            old_path: None,
+            hunks: Vec::new(),
+            base_hash: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ChangeLevel {
+    Intent,
+    Snippet,
+    Diff,
+    Full,
+}
+
+impl FileChange {
+    pub fn level(&self) -> ChangeLevel {
+        if !self.content.is_empty() || self.change_type == "delete" {
+            ChangeLevel::Full
+        } else if !self.hunks.is_empty() && self.hunks.iter().all(|hunk| hunk.before.is_some()) {
+            ChangeLevel::Diff
+        } else if !self.hunks.is_empty() {
+            ChangeLevel::Snippet
+        } else {
+            ChangeLevel::Intent
+        }
+    }
+}
+
+/// Maps the many words agents use for a change to the four FlowPlan knows.
+pub fn normalize_change_type(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "create" | "created" | "add" | "added" | "new" => "create",
+        "delete" | "deleted" | "remove" | "removed" => "delete",
+        "rename" | "renamed" | "move" | "moved" => "rename",
+        _ => "edit",
+    }
+    .to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -286,10 +382,29 @@ fn quarantine_corrupt_file(path: &std::path::Path, error: &str) {
     }
 }
 
+/// Older files used free-form change types ("modify", "added"...).
+fn normalize_file_changes(state: &mut AppState) -> bool {
+    let mut changed = false;
+    for change in state
+        .plans
+        .iter_mut()
+        .flat_map(|plan| plan.steps.iter_mut())
+        .flat_map(|card| card.file_changes.values_mut())
+    {
+        let normalized = normalize_change_type(&change.change_type);
+        if normalized != change.change_type {
+            change.change_type = normalized;
+            changed = true;
+        }
+    }
+    changed
+}
+
 pub fn load_state() -> AppState {
     let path = state_file();
     let mut state = load_state_from(&path);
-    if recover_orphaned_runs(&mut state) {
+    let normalized = normalize_file_changes(&mut state);
+    if recover_orphaned_runs(&mut state) | normalized {
         save_state_to(&state, &path);
     }
     state

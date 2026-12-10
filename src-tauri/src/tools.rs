@@ -124,16 +124,65 @@ struct UpdateCardParams {
     project_path: Option<String>,
     files: Option<Vec<String>>,
     dependencies: Option<Vec<String>>,
+    /// Merged by path: files you list are added or updated, others kept.
     file_changes: Option<Vec<FileChangeEntry>>,
+    /// Paths whose proposed change should be dropped.
+    #[serde(default)]
+    remove_file_changes: Option<Vec<String>>,
     order: Option<u32>,
 }
 
+/// A proposed change to one file. Give as much detail as you have; start
+/// with `summary` alone and add code later with `set_file_change`.
+///
+/// Detail levels, derived from what you send:
+/// - intent: only `summary`.
+/// - snippet: `hunks` with `after` only.
+/// - diff: every hunk has `before` (exact current text) and `after`.
+/// - full: `content` holds the whole new file (best for new files).
 #[derive(Debug, Deserialize, JsonSchema)]
 struct FileChangeEntry {
+    /// File path, relative to the project folder.
     path: String,
-    content: String,
-    language: Option<String>,
+    /// One sentence: what changes in this file and why it matters.
+    #[serde(default)]
+    summary: Option<String>,
+    /// create, edit, delete or rename. Defaults to edit.
+    #[serde(default)]
     change_type: Option<String>,
+    /// The whole new file. Use for new or small files; leave out otherwise.
+    #[serde(default)]
+    content: Option<String>,
+    /// Located edits. `before` must be the exact current text (copy it from
+    /// the file) so FlowPlan can diff against the disk.
+    #[serde(default)]
+    hunks: Option<Vec<state::Hunk>>,
+    /// Why this approach, when it is not obvious.
+    #[serde(default)]
+    rationale: Option<String>,
+    /// For renames: the current path.
+    #[serde(default)]
+    old_path: Option<String>,
+    /// Language for highlighting; detected from the path when omitted.
+    #[serde(default)]
+    language: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct SetFileChangeParams {
+    plan_id: String,
+    card_id: String,
+    #[serde(flatten)]
+    change: FileChangeEntry,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct GetCardParams {
+    plan_id: String,
+    card_id: String,
+    /// Include each file change's code (content and hunks). Defaults to true.
+    #[serde(default)]
+    include_file_changes: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -213,21 +262,91 @@ fn detect_language(path: &str) -> String {
     .to_string()
 }
 
-fn build_file_changes(entries: Vec<FileChangeEntry>) -> HashMap<String, FileChange> {
-    let mut map = HashMap::new();
+/// Merges entries into a card's changes by path: fields an entry gives
+/// replace the stored ones, the rest are kept. Returns the paths touched.
+fn merge_file_changes(
+    map: &mut HashMap<String, FileChange>,
+    entries: Vec<FileChangeEntry>,
+) -> Vec<String> {
+    let mut touched = Vec::new();
     for entry in entries {
-        let path = entry.path;
-        let language = entry.language.unwrap_or_else(|| detect_language(&path));
-        map.insert(
-            path,
-            FileChange {
-                content: entry.content,
-                language,
-                change_type: entry.change_type.unwrap_or_else(|| "edit".to_string()),
-            },
-        );
+        let path = entry.path.trim().to_string();
+        if path.is_empty() {
+            continue;
+        }
+        let change = map.entry(path.clone()).or_default();
+        if let Some(summary) = entry.summary {
+            change.summary = summary.trim().to_string();
+        }
+        if let Some(change_type) = entry.change_type {
+            change.change_type = state::normalize_change_type(&change_type);
+        }
+        if let Some(content) = entry.content {
+            change.content = content;
+        }
+        if let Some(hunks) = entry.hunks {
+            change.hunks = hunks;
+        }
+        if let Some(rationale) = entry.rationale {
+            change.rationale = Some(rationale).filter(|text| !text.trim().is_empty());
+        }
+        if let Some(old_path) = entry.old_path {
+            change.old_path = Some(old_path).filter(|text| !text.trim().is_empty());
+        }
+        change.language = entry
+            .language
+            .filter(|language| !language.is_empty())
+            .unwrap_or_else(|| {
+                if change.language.is_empty() {
+                    detect_language(&path)
+                } else {
+                    change.language.clone()
+                }
+            });
+        touched.push(path);
     }
-    map
+    touched
+}
+
+/// Records what the touched files look like now, for drift detection.
+fn stamp_base_hashes(state: &mut state::AppState, plan_id: &str, card_id: &str, paths: &[String]) {
+    let mut hashes = Vec::new();
+    for path in paths {
+        if let Some(bytes) = crate::file_changes::read_project_file(state, plan_id, card_id, path) {
+            hashes.push((path.clone(), crate::file_changes::sha256_hex(&bytes)));
+        }
+    }
+    if let Some(card) = state
+        .plans
+        .iter_mut()
+        .find(|plan| plan.id == plan_id)
+        .and_then(|plan| plan.steps.iter_mut().find(|card| card.id == card_id))
+    {
+        for (path, hash) in hashes {
+            if let Some(change) = card.file_changes.get_mut(&path) {
+                if change.base_hash.is_none() && change.change_type != "create" {
+                    change.base_hash = Some(hash);
+                }
+            }
+        }
+    }
+}
+
+fn file_change_overview(card: &Card) -> Vec<serde_json::Value> {
+    let mut paths: Vec<&String> = card.file_changes.keys().collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|path| {
+            let change = &card.file_changes[path];
+            serde_json::json!({
+                "path": path,
+                "changeType": change.change_type,
+                "level": change.level(),
+                "summary": change.summary,
+            })
+        })
+        .collect()
 }
 
 fn project_path_of(projects: &[Project], project_id: Option<&str>) -> Option<String> {
@@ -254,6 +373,7 @@ fn card_summary_json(projects: &[Project], plan: &Plan, card: &Card) -> serde_js
         "files": card.files,
         "dependencies": card.dependencies,
         "hasFileChanges": !card.file_changes.is_empty(),
+        "fileChanges": file_change_overview(card),
         "status": card.run.status,
         "resultSummary": card.run.summary,
         "order": card.order,
@@ -462,10 +582,13 @@ impl PlannerHandler {
                 run: Default::default(),
                 files: entry.files,
                 dependencies: resolved_dependencies,
-                file_changes: entry
-                    .file_changes
-                    .map(build_file_changes)
-                    .unwrap_or_default(),
+                file_changes: {
+                    let mut changes = HashMap::new();
+                    if let Some(entries) = entry.file_changes {
+                        merge_file_changes(&mut changes, entries);
+                    }
+                    changes
+                },
                 order: (plan.steps.len() + index) as u32,
             });
         }
@@ -480,8 +603,23 @@ impl PlannerHandler {
         plan.steps = candidate_steps;
         state.projects = projects;
         let card_ids = generated_ids;
-
-        let after_plan = plan.clone();
+        let to_stamp: Vec<(String, Vec<String>)> = plan
+            .steps
+            .iter()
+            .filter(|card| card_ids.contains(&card.id))
+            .map(|card| (card.id.clone(), card.file_changes.keys().cloned().collect()))
+            .collect();
+        for (card_id, paths) in &to_stamp {
+            stamp_base_hashes(state, &params.plan_id, card_id, paths);
+        }
+        let Some(after_plan) = state
+            .plans
+            .iter()
+            .find(|plan| plan.id == params.plan_id)
+            .cloned()
+        else {
+            return Ok(tool_error("Plan disappeared while adding cards."));
+        };
         let snapshot_positions = state.positions.get(&params.plan_id).cloned();
         state::save_state(state);
         append_agent_history(
@@ -1023,8 +1161,14 @@ impl PlannerHandler {
         if let Some(order) = params.order {
             card.order = order;
         }
+        let mut touched = Vec::new();
         if let Some(file_changes) = params.file_changes {
-            card.file_changes = build_file_changes(file_changes);
+            touched = merge_file_changes(&mut card.file_changes, file_changes);
+        }
+        if let Some(remove) = &params.remove_file_changes {
+            for path in remove {
+                card.file_changes.remove(path.trim());
+            }
         }
 
         if let Err(message) = state::validate_dependencies(&plan.steps) {
@@ -1034,7 +1178,15 @@ impl PlannerHandler {
             ))]));
         }
 
-        let after_plan = plan.clone();
+        stamp_base_hashes(state, &params.plan_id, &params.card_id, &touched);
+        let Some(after_plan) = state
+            .plans
+            .iter()
+            .find(|plan| plan.id == params.plan_id)
+            .cloned()
+        else {
+            return Ok(tool_error("Plan disappeared while updating the card."));
+        };
         let snapshot_positions = state.positions.get(&params.plan_id).cloned();
         state::save_state(state);
         append_agent_history(
@@ -1046,6 +1198,88 @@ impl PlannerHandler {
 
         Ok(CallToolResult::success(vec![Content::text(
             serde_json::json!({ "ok": true, "cardId": params.card_id }).to_string(),
+        )]))
+    }
+
+    #[tool(
+        description = "Add or upgrade the proposed change for one file of a card, e.g. from a summary to real before/after hunks. Fields you give replace the stored ones; others are kept."
+    )]
+    async fn set_file_change(
+        &self,
+        Parameters(params): Parameters<SetFileChangeParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let mut guard = self.state.write().await;
+        let state = &mut *guard;
+        let Some(plan) = state
+            .plans
+            .iter_mut()
+            .find(|plan| plan.id == params.plan_id)
+        else {
+            return Ok(tool_error(format!("Plan '{}' not found", params.plan_id)));
+        };
+        let before_plan = plan.clone();
+        let Some(card) = plan.steps.iter_mut().find(|card| card.id == params.card_id) else {
+            let ids: Vec<&str> = plan.steps.iter().map(|card| card.id.as_str()).collect();
+            return Ok(tool_error(format!(
+                "Card '{}' not found. Cards in this plan: {}",
+                params.card_id,
+                ids.join(", ")
+            )));
+        };
+        let path = params.change.path.trim().to_string();
+        if path.is_empty() {
+            return Ok(tool_error("path is empty."));
+        }
+        if !card.files.contains(&path) {
+            card.files.push(path.clone());
+        }
+        let touched = merge_file_changes(&mut card.file_changes, vec![params.change]);
+        let level = card.file_changes.get(&path).map(|change| change.level());
+        stamp_base_hashes(state, &params.plan_id, &params.card_id, &touched);
+        let Some(after_plan) = state
+            .plans
+            .iter()
+            .find(|plan| plan.id == params.plan_id)
+            .cloned()
+        else {
+            return Ok(tool_error("Plan disappeared while updating the card."));
+        };
+        let snapshot_positions = state.positions.get(&params.plan_id).cloned();
+        state::save_state(state);
+        append_agent_history(
+            &after_plan,
+            snapshot_positions.as_ref(),
+            Some(&before_plan),
+            None,
+        );
+        Ok(CallToolResult::success(vec![Content::text(
+            serde_json::json!({ "ok": true, "path": path, "level": level }).to_string(),
+        )]))
+    }
+
+    #[tool(description = "Get one card, including the code of its proposed file changes.")]
+    async fn get_card(
+        &self,
+        Parameters(params): Parameters<GetCardParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let state = self.state.read().await;
+        let Some(plan) = state.plans.iter().find(|plan| plan.id == params.plan_id) else {
+            return Ok(tool_error(format!("Plan '{}' not found", params.plan_id)));
+        };
+        let Some(card) = plan.steps.iter().find(|card| card.id == params.card_id) else {
+            let ids: Vec<&str> = plan.steps.iter().map(|card| card.id.as_str()).collect();
+            return Ok(tool_error(format!(
+                "Card '{}' not found. Cards in this plan: {}",
+                params.card_id,
+                ids.join(", ")
+            )));
+        };
+        let mut json = card_summary_json(&state.projects, plan, card);
+        if params.include_file_changes.unwrap_or(true) {
+            json["fileChanges"] = serde_json::to_value(&card.file_changes).unwrap_or_default();
+        }
+        Ok(CallToolResult::success(vec![Content::text(
+            json.to_string(),
         )]))
     }
 
@@ -1117,6 +1351,38 @@ mod tests {
 
     fn text_of(result: &CallToolResult) -> String {
         serde_json::to_string(&result.content).unwrap()
+    }
+
+    #[tokio::test]
+    async fn file_changes_merge_by_path() {
+        fn change(path: &str, summary: Option<&str>, content: Option<&str>) -> FileChangeEntry {
+            FileChangeEntry {
+                path: path.into(),
+                summary: summary.map(str::to_string),
+                change_type: Some("modified".into()),
+                content: content.map(str::to_string),
+                hunks: None,
+                rationale: None,
+                old_path: None,
+                language: None,
+            }
+        }
+        let mut map = HashMap::new();
+        merge_file_changes(
+            &mut map,
+            vec![
+                change("a.rs", Some("Add flag"), None),
+                change("b.ts", Some("New view"), Some("x")),
+            ],
+        );
+        assert_eq!(map["a.rs"].level(), state::ChangeLevel::Intent);
+        assert_eq!(map["a.rs"].change_type, "edit");
+        assert_eq!(map["a.rs"].language, "rust");
+        // Upgrading one file keeps its summary and leaves the other alone.
+        merge_file_changes(&mut map, vec![change("a.rs", None, Some("fn main() {}"))]);
+        assert_eq!(map["a.rs"].summary, "Add flag");
+        assert_eq!(map["a.rs"].level(), state::ChangeLevel::Full);
+        assert_eq!(map["b.ts"].content, "x");
     }
 
     #[tokio::test]

@@ -11,6 +11,7 @@ import type {
   RunStatus,
   SessionTool,
   TerminalSessionInfo,
+  ResolvedChange,
 } from "../types";
 import { Channel, invoke } from "@tauri-apps/api/core";
 
@@ -471,4 +472,9 @@ export async function ptyList(): Promise<TerminalSessionInfo[]> {
 
 export async function quitApp(): Promise<void> {
   await invoke("quit_app");
+}
+
+export async function resolveFileChange(planId: string, cardId: string, path: string): Promise<ResolvedChange | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ResolvedChange>("resolve_file_change", { planId, cardId, path });
 }
