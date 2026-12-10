@@ -1,12 +1,22 @@
+mod agents;
 mod commands;
+mod execute;
+mod file_changes;
+mod mcp_settings;
+mod mcp_stdio;
+mod projects;
+mod providers;
+mod pty;
+mod runs;
 mod server;
+mod service;
 mod state;
 mod tools;
 
 use std::sync::Arc;
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder},
-    Manager, RunEvent,
+    Emitter, Manager, RunEvent,
 };
 use tauri_plugin_updater::UpdaterExt;
 use tokio::sync::RwLock;
@@ -25,7 +35,7 @@ fn show_dialog<R: tauri::Runtime>(app: &tauri::AppHandle<R>, title: &str, messag
     let Ok(msg_json) = serde_json::to_string(message) else {
         return;
     };
-    let _ = window.eval(&format!(
+    let _ = window.eval(format!(
         "window.dispatchEvent(new CustomEvent('fp-dialog',{{detail:{{title:{t},message:{m}}}}}));",
         t = title_json,
         m = msg_json
@@ -74,17 +84,30 @@ async fn run_update_check<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
 }
 
 fn main() {
+    // Started by an MCP client as a stdio server: bridge to the running app, no UI.
+    if std::env::args().any(|arg| arg == "--mcp-stdio") {
+        mcp_stdio::run();
+        return;
+    }
     let app_state = Arc::new(RwLock::new(state::load_state()));
     let ct = CancellationToken::new();
     let server_state = app_state.clone();
     let server_ct = ct.clone();
 
     let app = tauri::Builder::default()
+        .runtime(tauri_runtime_wry::Wry::default())
         .manage(app_state.clone())
+        .manage(pty::PtyManager::default())
         .invoke_handler(tauri::generate_handler![
+            app_menu_action,
             commands::get_app_state,
+            mcp_settings::get_mcp_settings,
+            mcp_settings::set_mcp_settings,
+            mcp_settings::mcp_connection_info,
             commands::add_feedback,
             commands::delete_feedback,
+            commands::update_feedback,
+            commands::reply_feedback,
             commands::create_plan,
             commands::import_plan,
             commands::save_positions,
@@ -97,10 +120,42 @@ fn main() {
             commands::update_card,
             commands::delete_card,
             commands::apply_peer_snapshot,
+            commands::take_startup_warning,
+            projects::pick_project_folder,
+            projects::add_project,
+            projects::rename_project,
+            projects::relink_project,
+            projects::remove_project,
+            projects::set_project_default_cli,
+            projects::touch_project,
+            projects::set_plan_project,
+            projects::check_projects,
+            projects::reveal_project,
+            pty::pty_spawn,
+            pty::pty_bind_plan,
+            pty::pty_attach,
+            pty::pty_write,
+            pty::pty_resize,
+            pty::pty_kill,
+            pty::pty_close,
+            pty::pty_list,
+            pty::quit_app,
+            execute::detect_cli_tools,
+            providers::get_provider_settings,
+            providers::set_provider_settings,
+            providers::list_cli_models,
+            execute::preflight_run,
+            execute::set_card_status,
+            execute::mcp_server_status,
+            execute::live_session_count,
+            execute::reveal_path,
+            execute::open_external_url,
+            file_changes::resolve_file_change,
         ])
         .setup(move |app| {
             app.handle()
                 .plugin(tauri_plugin_updater::Builder::new().build())?;
+            app.handle().plugin(tauri_plugin_dialog::init())?;
 
             // Force dark theme on the main window
             if let Some(window) = app.get_webview_window("main") {
@@ -113,7 +168,10 @@ fn main() {
                     let _ = webview.with_webview(|wv| {
                         use gtk::prelude::*;
 
-                        let inner = wv.inner();
+                        let Some(wry_webview) = wv.downcast_ref::<tauri_runtime_wry::Webview>() else {
+                            return;
+                        };
+                        let inner = wry_webview.inner();
                         let widget: gtk::Widget = inner.clone().upcast();
 
                         // Kill WebKitGTK's default zoom gesture
@@ -140,6 +198,9 @@ fn main() {
                                 "window.__fpPinchZoom?.({})",
                                 -delta * 200.0
                             );
+                            // evaluate_javascript needs WebKitGTK 2.40; keep the
+                            // older call so the app still runs on older distros.
+                            #[allow(deprecated)]
                             wv_ref.run_javascript(&js, None::<&gio::Cancellable>, |_| {});
                         });
                         let ps2 = prev_scale.clone();
@@ -176,27 +237,27 @@ fn main() {
                 .select_all()
                 .build()?;
             let menu = MenuBuilder::new(app).item(&app_submenu).item(&edit_submenu).build()?;
+            // On Linux the window draws its own title bar (no native frame or
+            // menu bar, like IntelliJ); these items live in the app menu there.
+            #[cfg(target_os = "macos")]
             app.set_menu(menu)?;
-            app.on_menu_event(move |app, event| {
-                if event.id() == MENU_ABOUT {
-                    let version = app.package_info().version.to_string();
-                    let year = chrono::Utc::now().format("%Y");
-                    show_dialog(app, "About FlowPlan", &format!("v{version}\n\nA visual plan board for AI coding agents.\n\n© {year} Barış Özer. All rights reserved."));
-                } else if event.id() == "quit" {
-                    app.exit(0);
-                } else if event.id() == MENU_CHECK_FOR_UPDATES {
-                    let handle = app.clone();
+            #[cfg(not(target_os = "macos"))]
+            let _ = menu;
+            app.on_menu_event(move |app, event| run_menu_action(app, event.id().as_ref()));
+
+            match server::bind_listener() {
+                Ok(listener) => {
+                    execute::MCP_SERVER_UP.store(true, std::sync::atomic::Ordering::Relaxed);
                     tauri::async_runtime::spawn(async move {
-                        run_update_check(handle).await;
+                        if let Err(error) = server::run_server(server_state, listener, server_ct).await {
+                            eprintln!("[FlowPlan] Server error: {error}");
+                        }
                     });
                 }
-            });
-
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) = server::run_server(server_state, server_ct).await {
-                    eprintln!("[FlowPlan] Server error: {error}");
-                }
-            });
+                Err(error) => state::set_startup_warning(format!(
+                    "FlowPlan could not start its MCP server on 127.0.0.1:3100 ({error}). Another app, or another FlowPlan window, is probably using that port. Agents cannot connect until it is free; quit the other app and restart FlowPlan."
+                )),
+            }
 
             Ok(())
         })
@@ -204,9 +265,84 @@ fn main() {
         .expect("error while building tauri application");
 
     let shutdown_ct = ct.clone();
-    app.run(move |_app_handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(move |app_handle, event| match event {
+        // Closing the window or quitting from the Dock: ask first when agents
+        // are still running. `app.exit()` (after the user confirmed) carries
+        // an exit code and is let through.
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => {
+            if app_handle.state::<pty::PtyManager>().live_count() > 0 {
+                api.prevent_exit();
+                request_quit(app_handle);
+            }
+        }
+        RunEvent::WindowEvent {
+            event: tauri::WindowEvent::CloseRequested { api, .. },
+            ..
+        } => {
+            if app_handle.state::<pty::PtyManager>().live_count() > 0 {
+                api.prevent_close();
+                request_quit(app_handle);
+            }
+        }
+        RunEvent::Exit => {
+            // Last resort: never leave agent processes behind.
+            let killed = app_handle.state::<pty::PtyManager>().kill_all();
+            if !killed.is_empty() {
+                let shared = app_handle.state::<state::SharedState>().inner().clone();
+                tauri::async_runtime::block_on(async move {
+                    let mut s = shared.write().await;
+                    for info in killed {
+                        if let Some(card) = s
+                            .plans
+                            .iter_mut()
+                            .filter(|plan| Some(&plan.id) == info.plan_id.as_ref())
+                            .flat_map(|plan| plan.steps.iter_mut())
+                            .find(|card| Some(&card.id) == info.card_id.as_ref())
+                        {
+                            if card.run.session_id.as_deref() == Some(info.id.as_str()) {
+                                card.run = state::CardRun::default();
+                            }
+                        }
+                    }
+                    state::save_state(&s);
+                });
+            }
             shutdown_ct.cancel();
         }
+        _ => {}
     });
+}
+
+/// The app menu's actions, from the macOS menu bar or the in-window menu elsewhere.
+fn run_menu_action<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) {
+    if id == MENU_ABOUT {
+        let version = app.package_info().version.to_string();
+        let year = chrono::Utc::now().format("%Y");
+        show_dialog(app, "About FlowPlan", &format!("v{version}\n\nA visual plan board for AI coding agents.\n\n© {year} Barış Özer. All rights reserved."));
+    } else if id == "quit" {
+        request_quit(app);
+    } else if id == MENU_CHECK_FOR_UPDATES {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            run_update_check(handle).await;
+        });
+    }
+}
+
+/// The in-window app menu (Linux, Windows): About, Check for Updates, Quit.
+#[tauri::command]
+fn app_menu_action(app: tauri::AppHandle, id: String) {
+    run_menu_action(&app, &id);
+}
+
+/// Quits now, or asks the window to confirm when terminals are running.
+fn request_quit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    let running = app.state::<pty::PtyManager>().live_count();
+    if running == 0 {
+        app.exit(0);
+    } else {
+        let _ = app.emit("confirm-quit", running);
+    }
 }

@@ -1,6 +1,6 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 
-type Variant = "glassy" | "ghost" | "danger";
+type Variant = "secondary" | "ghost" | "danger";
 type Size = "sm" | "md" | "lg";
 
 interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -11,18 +11,16 @@ interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const variantClasses: Record<Variant, string> = {
-  glassy:
-    "bg-fp-glass border border-fp-border text-fp-muted hover:bg-fp-glass-hover hover:text-fp-text hover:border-fp-border-hover active:bg-fp-glass-active shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]",
-  ghost:
-    "bg-transparent border border-transparent text-fp-dim hover:bg-fp-glass-hover hover:text-fp-muted active:bg-fp-glass-active",
-  danger:
-    "bg-transparent border border-transparent text-fp-dim hover:bg-fp-danger-dim hover:text-fp-danger hover:border-fp-danger/20 active:bg-fp-danger/15",
+  secondary:
+    "bg-[rgba(39,41,42,0.9)] text-[#f1f3f4] shadow-[inset_0_0_0_1px_rgba(218,220,224,0.08)] hover:bg-[rgba(66,69,71,0.85)] active:bg-[rgba(95,99,104,0.85)]",
+  ghost: "bg-transparent text-[#bdc1c6] hover:bg-[rgba(218,220,224,0.08)] hover:text-[#f1f3f4] active:bg-[rgba(218,220,224,0.15)]",
+  danger: "bg-transparent text-[#bdc1c6] hover:bg-[#f84563]/12 hover:text-[#ff8a9b] active:bg-[#f84563]/20",
 };
 
 const sizeClasses: Record<Size, string> = {
-  sm: "w-6 h-6 min-w-6 min-h-6 aspect-square rounded-fp-sm",
-  md: "w-7 h-7 min-w-7 min-h-7 aspect-square rounded-fp-md",
-  lg: "w-8 h-8 min-w-8 min-h-8 aspect-square rounded-fp-md",
+  sm: "w-6 h-6 min-w-6 min-h-6 aspect-square rounded-full",
+  md: "w-7 h-7 min-w-7 min-h-7 aspect-square rounded-full",
+  lg: "w-8 h-8 min-w-8 min-h-8 aspect-square rounded-full",
 };
 
 const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
@@ -34,8 +32,7 @@ const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
         title={label}
         className={`
           inline-flex items-center justify-center
-          backdrop-blur-fp-card
-          transition-all duration-150 ease-out
+          transition-colors duration-150 ease-[cubic-bezier(0.2,0,0,1)]
           cursor-pointer select-none shrink-0
           disabled:opacity-40 disabled:cursor-not-allowed
           ${variantClasses[variant]}

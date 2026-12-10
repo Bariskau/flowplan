@@ -1,6 +1,6 @@
 {
   "name": "flowplan",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -15,17 +15,25 @@
     "release:ubuntu": "tauri build --bundles deb,appimage",
     "release:mac": "tauri build --bundles app,dmg",
     "setup": "npm install",
-    "bump": "bash scripts/bump-version.sh"
+    "bump": "bash scripts/bump-version.sh",
+    "lint": "eslint src",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@phosphor-icons/react": "^2.1.10",
     "@tailwindcss/vite": "^4.2.2",
-    "@tauri-apps/api": "^2.10.1",
+    "@tauri-apps/api": "3.0.0-alpha.3",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^6.0.0",
     "@xyflow/react": "^12.10.2",
+    "diff": "^8.0.4",
     "highlight.js": "^11.11.1",
     "html-to-image": "^1.11.11",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "react-nice-avatar": "^1.5.0",
     "remark-gfm": "^4.0.1",
@@ -33,13 +41,19 @@
     "yjs": "^13.6.30"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.0.0",
-    "@types/react": "^18.3.0",
-    "@types/react-dom": "^18.3.0",
+    "@eslint/js": "^9.39.5",
+    "@tauri-apps/cli": "3.0.0-alpha.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.3.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
     "prettier": "^3.8.1",
     "typescript": "^5.5.0",
+    "typescript-eslint": "^8.75.0",
     "vite": "^5.4.0",
+    "vitest": "^3.2.7",
     "wrangler": "^4.80.0"
   }
 }

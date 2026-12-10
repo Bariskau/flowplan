@@ -1,97 +1,129 @@
 import { useEffect, useCallback, useState, useMemo, useRef } from "react";
-import { X, Copy, Check, FileCode, FloppyDisk } from "@phosphor-icons/react";
-import type { FileChange } from "../types";
+import { Sheet } from "./ui/Sheet";
+import { X, Copy, Check, FileCode, FloppyDisk, Warning, ChatCircleText, ArrowRight } from "@phosphor-icons/react";
+import type { FileChange, ResolvedChange } from "../types";
 import { highlight } from "../lib/highlight";
+import { CodeLines, DiffView } from "./code/DiffView";
+import * as api from "../lib/api";
+import {
+  changeLevel,
+  changeStats,
+  diffRows,
+  hunkRows,
+  LEVEL_HINT,
+  LEVEL_LABEL,
+  normalizeChangeType,
+  type DiffRow,
+} from "../lib/fileChanges";
+
+const DIFF_MODE_KEY = "flowplan.diffMode";
 import Button from "./ui/Button";
 import IconButton from "./ui/IconButton";
 
 interface CodeViewerProps {
   path: string;
   change: FileChange;
+  planId?: string;
+  cardId?: string;
   onClose: () => void;
   onSave?: (path: string, content: string) => void | Promise<void>;
+  /** Opens a directive asking the agent to write this file's code. */
+  onAskForCode?: (path: string, change: FileChange) => void;
 }
 
-/* ---- Change type badge config ---- */
-const changeTypeStyle: Record<string, { colorClass: string; bgClass: string; label: string }> = {
-  create: { colorClass: "text-fp-success", bgClass: "bg-fp-success-dim", label: "CREATE" },
-  created: { colorClass: "text-fp-success", bgClass: "bg-fp-success-dim", label: "CREATE" },
-  add: { colorClass: "text-fp-success", bgClass: "bg-fp-success-dim", label: "ADD" },
-  added: { colorClass: "text-fp-success", bgClass: "bg-fp-success-dim", label: "ADD" },
-  modify: { colorClass: "text-fp-warning", bgClass: "bg-fp-warning-dim", label: "EDIT" },
-  modified: { colorClass: "text-fp-warning", bgClass: "bg-fp-warning-dim", label: "EDIT" },
-  delete: { colorClass: "text-fp-danger", bgClass: "bg-fp-danger-dim", label: "DELETE" },
-  deleted: { colorClass: "text-fp-danger", bgClass: "bg-fp-danger-dim", label: "DELETE" },
-  rename: { colorClass: "text-fp-purple", bgClass: "bg-fp-purple-dim", label: "RENAME" },
-  renamed: { colorClass: "text-fp-purple", bgClass: "bg-fp-purple-dim", label: "RENAME" },
+const TYPE_STYLE: Record<string, { className: string; label: string }> = {
+  create: { className: "text-fp-success bg-fp-success-dim", label: "CREATE" },
+  edit: { className: "text-fp-warning bg-fp-warning-dim", label: "EDIT" },
+  delete: { className: "text-fp-danger bg-fp-danger-dim", label: "DELETE" },
+  rename: { className: "text-fp-purple bg-fp-purple-dim", label: "RENAME" },
 };
 
-function getChangeStyle(changeType: string) {
-  return (
-    changeTypeStyle[changeType.toLowerCase()] ?? {
-      colorClass: "text-fp-muted",
-      bgClass: "bg-fp-glass-hover",
-      label: changeType.toUpperCase(),
-    }
-  );
-}
+const LEVEL_STYLE: Record<string, string> = {
+  intent: "text-white/55 ring-white/15 border-dashed",
+  snippet: "text-[#93c5fd] ring-[#60a5fa]/30",
+  diff: "text-fp-accent ring-fp-accent/30",
+  full: "text-fp-success ring-fp-success/30",
+};
+
+type Tab = "diff" | "proposed" | "current";
 
 /* ============================================================
-   CodeViewer — live syntax-highlighted editable code
+   ChangeViewer — a proposed file change at any detail level
    ============================================================ */
-function CodeViewer({ path, change, onClose, onSave }: CodeViewerProps) {
-  const [copied, setCopied] = useState(false);
+function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCode }: CodeViewerProps) {
+  const level = changeLevel(change);
+  const type = normalizeChangeType(change.changeType);
+  const [baseline, setBaseline] = useState(change.content);
   const [content, setContent] = useState(change.content);
+  const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const [resolved, setResolved] = useState<ResolvedChange | null>(null);
+  const [loading, setLoading] = useState(!!planId && !!cardId);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const gutterRef = useRef<HTMLDivElement>(null);
+  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const dirty = content !== change.content;
+  const dirty = content !== baseline;
 
   useEffect(() => {
+    setBaseline(change.content);
     setContent(change.content);
-    setSaved(false);
-    setSaving(false);
-    requestAnimationFrame(() => {
-      if (scrollRef.current) {
-        scrollRef.current.scrollTop = 0;
-        scrollRef.current.scrollLeft = 0;
-      }
-      if (textareaRef.current) {
-        textareaRef.current.scrollTop = 0;
-        textareaRef.current.scrollLeft = 0;
-      }
-    });
   }, [path, change.content]);
 
   useEffect(() => {
+    if (!planId || !cardId) return;
+    let alive = true;
+    setLoading(true);
+    api
+      .resolveFileChange(planId, cardId, path)
+      .then((result) => alive && setResolved(result))
+      .catch(() => alive && setResolved(null))
+      .finally(() => alive && setLoading(false));
     return () => {
-      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+      alive = false;
     };
-  }, []);
+  }, [planId, cardId, path, change]);
 
-  /* Syntax highlighted HTML — updates live as you type */
-  const highlightedHtml = useMemo(
-    () => highlight(content, change.language || undefined),
-    [content, change.language],
-  );
+  const current = resolved?.exists ? resolved.current ?? null : null;
 
-  /* Sync scroll between textarea and highlighted pre */
-  const handleScroll = useCallback(() => {
-    if (scrollRef.current && textareaRef.current) {
-      scrollRef.current.scrollTop = textareaRef.current.scrollTop;
-      scrollRef.current.scrollLeft = 0;
-      textareaRef.current.scrollLeft = 0;
+  // What the file will look like, when it can be known.
+  const proposedFile = useMemo(() => {
+    if (type === "delete") return "";
+    if (content) return content;
+    return resolved?.patched ?? null;
+  }, [content, resolved, type]);
+
+  const diff = useMemo<DiffRow[] | null>(() => {
+    if (proposedFile != null && (current != null || type === "create")) {
+      return diffRows(current ?? "", proposedFile);
     }
-  }, []);
+    if (type === "delete" && current != null) return diffRows(current, "");
+    return null;
+  }, [current, proposedFile, type]);
+
+  const hasHunks = (change.hunks ?? []).length > 0;
+  const tabs: Tab[] = [];
+  if (diff || hasHunks) tabs.push("diff");
+  if (level === "full" && type !== "delete") tabs.push("proposed");
+  if (current != null) tabs.push("current");
+  const [tab, setTab] = useState<Tab>("diff");
+  const [diffMode, setDiffMode] = useState<"unified" | "split">(() => (localStorage.getItem(DIFF_MODE_KEY) === "split" ? "split" : "unified"));
+  const chooseDiffMode = (mode: "unified" | "split") => {
+    setDiffMode(mode);
+    localStorage.setItem(DIFF_MODE_KEY, mode);
+  };
+  const activeTab: Tab | null = tabs.includes(tab) ? tab : tabs[0] ?? null;
+
+  const stats = changeStats({ ...change, content }, current);
 
   const handleSave = useCallback(async () => {
     if (!onSave || !dirty || saving) return;
     setSaving(true);
     try {
       await onSave(path, content);
+      setBaseline(content);
       setSaved(true);
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
       saveTimeoutRef.current = setTimeout(() => setSaved(false), 1500);
@@ -102,119 +134,253 @@ function CodeViewer({ path, change, onClose, onSave }: CodeViewerProps) {
     }
   }, [onSave, path, content, dirty, saving]);
 
-  /* Escape key + Ctrl/Cmd+S */
-  const handleKey = useCallback(
-    (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      if ((e.metaKey || e.ctrlKey) && e.key === "s" && onSave) {
-        e.preventDefault();
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+      if ((event.metaKey || event.ctrlKey) && event.key === "s" && onSave) {
+        event.preventDefault();
         void handleSave();
       }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, onSave, handleSave]);
+
+  useEffect(
+    () => () => {
+      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     },
-    [onClose, onSave, handleSave],
+    [],
   );
 
-  useEffect(() => {
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [handleKey]);
+  const highlightedEditor = useMemo(() => highlight(content, change.language || undefined), [content, change.language]);
 
-  const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(content).then(() => {
+  const copyText = activeTab === "current" ? current ?? "" : proposedFile ?? (change.hunks ?? []).map((hunk) => hunk.after).join("\n\n");
+  const handleCopy = () => {
+    void navigator.clipboard.writeText(copyText).then(() => {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setTimeout(() => setCopied(false), 1600);
     });
-  }, [content]);
+  };
 
-  const cs = getChangeStyle(change.changeType);
-  const langLabel = change.language ? change.language.toUpperCase() : "";
-  const lines = content.split("\n");
+  const typeStyle = TYPE_STYLE[type] ?? TYPE_STYLE.edit;
 
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 bg-black/30 backdrop-blur-sm z-[1000] flex items-center justify-center animate-modal-overlay"
+      className="fixed inset-0 z-[1000] flex items-center justify-center fp-scrim animate-modal-overlay"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="relative border border-white/[0.08] rounded-xl max-w-[860px] w-[85%] min-h-[360px] h-[72vh] max-h-[820px] animate-modal-in flex flex-col overflow-hidden bg-[rgba(32,33,36,0.95)]"
+      <Sheet
+        onClick={(event) => event.stopPropagation()}
+        className="relative flex h-[76vh] max-h-[860px] min-h-[360px] w-[88%] max-w-[940px] flex-col overflow-hidden rounded-[22px] animate-modal-in"
+        role="dialog"
+        aria-label={`Change to ${path}`}
       >
         {/* ---- Header ---- */}
-        <div className="px-3 py-2.5 flex items-center justify-between border-b border-white/[0.06] shrink-0">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <FileCode size={14} className="text-fp-dim shrink-0" />
-            <span className={`text-[9px] font-bold font-mono py-[2px] px-1.5 rounded-fp-sm tracking-[0.06em] leading-none shrink-0 pt-1 ${cs.colorClass} ${cs.bgClass}`}>
-              {cs.label}
-            </span>
-            <span className="text-fp-dim text-[10px] shrink-0">&middot;</span>
-            <span className="font-mono text-[11px] text-fp-muted overflow-hidden text-ellipsis whitespace-nowrap min-w-0" title={path}>
-              {path}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0 ml-2">
-            {langLabel && (
-              <span className="pt-1 text-[9px] font-mono text-fp-dim bg-fp-glass py-[2px] px-1.5 rounded-fp-sm font-medium tracking-[0.03em] leading-none">
-                {langLabel}
-              </span>
+        <div className="flex shrink-0 items-center gap-2 border-b border-white/[0.06] px-3.5 py-2.5">
+          <FileCode size={14} className="shrink-0 text-fp-dim" />
+          <span className={`shrink-0 rounded-fp-sm px-1.5 py-[3px] font-mono text-[9px] font-bold leading-none tracking-[0.06em] ${typeStyle.className}`}>
+            {typeStyle.label}
+          </span>
+          <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[11.5px] text-fp-muted" title={path}>
+            {change.oldPath && type === "rename" ? (
+              <>
+                {change.oldPath} <ArrowRight size={9} className="inline" /> {path}
+              </>
+            ) : (
+              path
             )}
-
-            {onSave && (dirty || saved) && (
+          </span>
+          <span
+            className={`shrink-0 rounded-full border border-transparent px-1.5 py-[2px] text-[9.5px] font-medium ring-1 ring-inset ${LEVEL_STYLE[level]}`}
+            title={LEVEL_HINT[level]}
+          >
+            {LEVEL_LABEL[level]}
+          </span>
+          {stats && (stats.added > 0 || stats.removed > 0) && (
+            <span className="shrink-0 font-mono text-[10.5px]">
+              <span className="text-fp-success">+{stats.added}</span>{" "}
+              <span className="text-fp-danger">−{stats.removed}</span>
+            </span>
+          )}
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {onSave && activeTab === "proposed" && (dirty || saved) && (
               <Button
-                variant={saved ? "success" : "glassy"}
+                variant={saved ? "success" : "secondary"}
                 size="sm"
                 icon={saved ? <Check size={11} weight="bold" /> : <FloppyDisk size={11} weight="bold" />}
                 onClick={() => void handleSave()}
                 disabled={saved || saving}
               >
-                {saved ? "Saved!" : saving ? "Saving..." : "Save"}
+                {saved ? "Saved" : saving ? "Saving…" : "Save"}
               </Button>
             )}
-
-            <Button variant={copied ? "accent" : "ghost"} size="sm" icon={copied ? <Check size={11} weight="bold" /> : <Copy size={11} />} onClick={handleCopy}>
-              {copied ? "Copied!" : "Copy"}
-            </Button>
+            {level !== "intent" && (
+              <Button variant={copied ? "accent" : "ghost"} size="sm" icon={copied ? <Check size={11} weight="bold" /> : <Copy size={11} />} onClick={handleCopy}>
+                {copied ? "Copied" : "Copy"}
+              </Button>
+            )}
             <IconButton variant="ghost" size="sm" icon={<X size={12} />} label="Close (Esc)" onClick={onClose} />
           </div>
         </div>
 
-        {/* ---- Content — highlighted code + overlay textarea ---- */}
-        <div className="flex-1 overflow-hidden bg-fp-bg flex">
-          {/* Line numbers gutter */}
-          <div className="text-right py-4 px-2 text-fp-dim font-mono text-xs select-none shrink-0 leading-[24px] min-w-[48px] bg-fp-surface border-r border-white/[0.04] overflow-hidden">
-            {lines.map((_, i) => (
-              <div key={i} className="leading-[24px]">{i + 1}</div>
+        {/* ---- Summary ---- */}
+        {(change.summary || change.rationale || resolved?.drifted) && (
+          <div className="flex shrink-0 flex-col gap-1.5 border-b border-white/[0.05] px-4 py-2.5">
+            {change.summary && <div className="text-[12.5px] leading-relaxed text-white/80">{change.summary}</div>}
+            {change.rationale && <div className="text-[11.5px] leading-relaxed text-white/45">{change.rationale}</div>}
+            {resolved?.drifted && (
+              <div className="flex items-center gap-1.5 text-[11px] text-[#f7c95c]">
+                <Warning size={11} weight="bold" />
+                The file changed on disk after this was planned; the diff may not apply cleanly.
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ---- Tabs ---- */}
+        {(tabs.length > 1 || activeTab === "diff") && (
+          <div className="flex shrink-0 items-center gap-1 border-b border-white/[0.05] px-3 py-1.5" role="tablist">
+            {tabs.map((candidate) => (
+              <button
+                key={candidate}
+                type="button"
+                role="tab"
+                aria-selected={candidate === activeTab}
+                onClick={() => setTab(candidate)}
+                className={`rounded-lg border-none px-2.5 py-1 text-[11.5px] transition-colors ${
+                  candidate === activeTab ? "bg-white/[0.08] text-white/90" : "bg-transparent text-white/45 hover:bg-white/[0.04] hover:text-white/75"
+                }`}
+              >
+                {candidate === "diff" ? "Diff" : candidate === "proposed" ? "Proposed file" : "Current file"}
+              </button>
             ))}
+            {activeTab === "diff" && (
+              <div className="ml-auto flex rounded-[8px] bg-black/25 p-0.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]" role="radiogroup" aria-label="Diff layout">
+                {(["unified", "split"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={diffMode === mode}
+                    onClick={() => chooseDiffMode(mode)}
+                    className={`h-6 rounded-[6px] border-none px-2.5 text-[11px] font-medium transition-colors ${
+                      diffMode === mode ? "bg-white/[0.12] text-white" : "bg-transparent text-white/45 hover:text-white/80"
+                    }`}
+                  >
+                    {mode === "unified" ? "Unified" : "Split"}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
+        )}
 
-          {/* Code area — stacked pre (highlight) + textarea (input) */}
-          <div className="flex-1 relative overflow-hidden">
-            {/* Highlighted layer — visible, not interactive */}
-            <div
-              ref={scrollRef}
-              className="absolute inset-0 overflow-y-auto overflow-x-hidden pointer-events-none"
-              aria-hidden
-            >
-              <pre className="w-full py-4 px-4 m-0 font-mono text-[13px] leading-[24px] text-fp-text whitespace-pre-wrap break-words">
-                <code dangerouslySetInnerHTML={{ __html: highlightedHtml + "\n" }} />
-              </pre>
+        {/* ---- Body ---- */}
+        <div className="relative min-h-0 flex-1 overflow-hidden bg-fp-bg">
+          {loading && !activeTab && <div className="p-6 text-[12px] text-white/35">Reading the file…</div>}
+
+          {!loading && !activeTab && (
+            <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
+              <div className="text-[13px] text-white/70">No code yet</div>
+              <div className="max-w-[420px] text-[12px] leading-relaxed text-white/40">
+                The agent described this change in words. Ask it to write the code; it shows up here as a diff once it
+                does.
+              </div>
+              {onAskForCode && (
+                <Button variant="accent" size="md" icon={<ChatCircleText size={12} />} onClick={() => onAskForCode(path, change)}>
+                  Ask agent for code
+                </Button>
+              )}
             </div>
+          )}
 
-            {/* Editable textarea — transparent text, synced scroll */}
-            <textarea
-              ref={textareaRef}
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              onScroll={handleScroll}
-              className="absolute inset-0 w-full h-full py-4 px-4 font-mono text-[13px] leading-[24px] bg-transparent text-transparent caret-fp-text resize-none outline-none border-none whitespace-pre-wrap break-words overflow-y-auto overflow-x-hidden"
-              style={{ caretColor: "var(--color-fp-text)" }}
-              spellCheck={false}
-              readOnly={!onSave}
-              wrap="soft"
-            />
-          </div>
+          {activeTab === "diff" && (
+            <div className="h-full overflow-auto py-2">
+              {diff ? (
+                diff.length ? (
+                  <DiffView rows={diff} language={change.language} mode={diffMode} />
+                ) : (
+                  <div className="p-6 text-[12px] text-white/40">No differences from the file on disk.</div>
+                )
+              ) : (
+                <div className="flex flex-col gap-3 px-3">
+                  {resolved?.unavailable && (
+                    <div className="px-1 pt-1 text-[11px] text-white/35">Not compared with disk: {resolved.unavailable}</div>
+                  )}
+                  {(change.hunks ?? []).map((hunk, index) => {
+                    const location = resolved?.hunks[index];
+                    return (
+                      <div key={index} className="overflow-hidden rounded-xl border border-white/[0.06]">
+                        <div className="flex items-center gap-2 border-b border-white/[0.05] bg-white/[0.025] px-3 py-1.5 text-[11px] text-white/45">
+                          <span className="font-mono">{hunk.anchor || (hunk.startLine ? `line ${hunk.startLine}` : `edit ${index + 1}`)}</span>
+                          {location?.line && <span className="text-white/30">· line {location.line} on disk</span>}
+                          {location && !location.found && hunk.before != null && (
+                            <span className="text-[#f7c95c]">· its “before” text is not in the file</span>
+                          )}
+                          {hunk.note && <span className="ml-auto truncate text-white/40">{hunk.note}</span>}
+                        </div>
+                        <div className="py-1">
+                          <DiffView rows={hunkRows(hunk)} language={change.language} mode={diffMode} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === "current" && current != null && (
+            <div className="h-full overflow-auto">
+              <div className="py-2">
+                <CodeLines text={current} language={change.language} />
+              </div>
+            </div>
+          )}
+
+          {activeTab === "proposed" && (
+            <div className="flex h-full">
+              <div
+                ref={gutterRef}
+                className="w-12 shrink-0 overflow-hidden border-r border-white/[0.05] bg-[#1c1d22] py-3 pr-2.5 text-right font-mono text-[12.5px] leading-[21px] text-white/22 select-none"
+                aria-hidden
+              >
+                {content.split("\n").map((_, index) => (
+                  <div key={index}>{index + 1}</div>
+                ))}
+              </div>
+              <div className="relative flex-1 overflow-hidden">
+                <div ref={scrollRef} className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+                  <pre className="m-0 min-w-max whitespace-pre px-4 py-3 font-mono text-[12.5px] leading-[21px] text-[#e4e4ea]">
+                    <code dangerouslySetInnerHTML={{ __html: highlightedEditor + "\n" }} />
+                  </pre>
+                </div>
+                <textarea
+                  ref={textareaRef}
+                  value={content}
+                  onChange={(event) => setContent(event.target.value)}
+                  onScroll={() => {
+                    const area = textareaRef.current;
+                    if (!area) return;
+                    if (scrollRef.current) {
+                      scrollRef.current.scrollTop = area.scrollTop;
+                      scrollRef.current.scrollLeft = area.scrollLeft;
+                    }
+                    if (gutterRef.current) gutterRef.current.scrollTop = area.scrollTop;
+                  }}
+                  className="absolute inset-0 h-full w-full resize-none overflow-auto whitespace-pre border-none bg-transparent px-4 py-3 font-mono text-[12.5px] leading-[21px] text-transparent outline-none"
+                  style={{ caretColor: "#ff4d94" }}
+                  spellCheck={false}
+                  readOnly={!onSave}
+                  wrap="off"
+                  aria-label="Proposed file"
+                />
+              </div>
+            </div>
+          )}
         </div>
-      </div>
+      </Sheet>
     </div>
   );
 }

@@ -32,11 +32,11 @@ export default function SegmentedControl({
 
   return (
     <div
-      className={`relative grid rounded-full bg-white/[0.04] border border-white/[0.06] p-0.5 ${className}`.trim()}
+      className={`relative grid gap-0.5 rounded-full bg-[rgba(39,41,42,0.6)] p-0.5 ${className}`.trim()}
       style={{ gridTemplateColumns: `repeat(${optionCount}, minmax(0, 1fr))` }}
     >
       <div
-        className="absolute top-0.5 bottom-0.5 left-0.5 rounded-full bg-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_12px_rgba(0,0,0,0.18)] transition-transform duration-250 ease-out pointer-events-none"
+        className="pointer-events-none absolute bottom-0.5 left-0.5 top-0.5 rounded-full bg-[#3c4043] transition-transform duration-300 ease-[cubic-bezier(0.2,0,0,1)]"
         style={{
           width: `calc((100% - ${insetPx * 2}px - ${(optionCount - 1) * gapPx}px) / ${optionCount})`,
           transform: `translateX(calc(${activeIndex * 100}% + ${activeIndex * gapPx}px))`,
@@ -54,12 +54,12 @@ export default function SegmentedControl({
             title={option.title}
             aria-pressed={selected}
             onClick={() => onChange(option.id)}
-            className={`relative z-10 flex items-center justify-center gap-1 px-2.5 py-1 rounded-full border-none text-[10px] font-medium transition-all duration-150 ${
+            className={`relative z-10 flex h-7 items-center justify-center gap-1.5 rounded-full border-none bg-transparent px-3 text-[12.5px] font-medium transition-colors duration-150 ${
               selected
-                ? "text-white/82"
+                ? "text-[#f1f3f4]"
                 : option.disabled
-                  ? "text-white/18 cursor-default"
-                  : "text-white/34 cursor-pointer hover:text-white/60"
+                  ? "cursor-default text-[rgba(218,220,224,0.3)]"
+                  : "cursor-pointer text-[#bdc1c6] hover:bg-[rgba(218,220,224,0.05)] hover:text-[#f1f3f4]"
             } ${itemClassName}`.trim()}
           >
             {option.label}

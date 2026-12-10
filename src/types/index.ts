@@ -1,7 +1,35 @@
+export interface Hunk {
+  /** A line that identifies where the edit goes (e.g. a function signature). */
+  anchor?: string | null;
+  startLine?: number | null;
+  /** Exact current text being replaced; present for diff-level changes. */
+  before?: string | null;
+  after: string;
+  note?: string | null;
+}
+
+export type ChangeType = "create" | "edit" | "delete" | "rename";
+export type ChangeLevel = "intent" | "snippet" | "diff" | "full";
+
 export interface FileChange {
+  /** Whole proposed file; empty when described by hunks or only a summary. */
   content: string;
   language: string;
-  changeType: string;
+  changeType: ChangeType | string;
+  summary?: string;
+  rationale?: string | null;
+  oldPath?: string | null;
+  hunks?: Hunk[];
+  baseHash?: string | null;
+}
+
+export interface ResolvedChange {
+  unavailable?: string | null;
+  exists: boolean;
+  current?: string | null;
+  drifted: boolean;
+  hunks: { line?: number | null; found: boolean }[];
+  patched?: string | null;
 }
 
 export interface Card {
@@ -9,11 +37,26 @@ export interface Card {
   title: string;
   description: string;
   type: "research" | "planning" | "create" | "edit" | "test";
-  repo: string;
+  /** Only set when the card works in a different project than its plan. */
+  projectId?: string | null;
+  /** Execution state; missing on cards from older files. */
+  run?: CardRun;
+  /** Earlier runs, newest first. */
+  runHistory?: CardRun[];
   files: string[];
   dependencies: string[];
+  /** Kind and reason of a dependency, by its id. No note = blocks. */
+  dependencyNotes?: Record<string, DependencyNote>;
   fileChanges?: Record<string, FileChange>;
   order?: number;
+}
+
+/** blocks: waits for the other card. informs: reads it, does not wait. same_file: same file, one after the other. */
+export type DependencyKind = "blocks" | "informs" | "same_file";
+
+export interface DependencyNote {
+  kind: DependencyKind;
+  reason?: string;
 }
 
 export interface Plan {
@@ -24,6 +67,80 @@ export interface Plan {
   steps: Card[];
   createdAt: number;
   pinned?: boolean;
+  /** The project (folder) the plan belongs to; null = unassigned. */
+  projectId?: string | null;
+  /** The FlowPlan chat session that created the plan, if one did. */
+  createdBy?: string;
+}
+
+export type CliTool = "claude" | "codex" | "agy";
+export type SessionTool = CliTool | "shell";
+
+export type RunStatus = "pending" | "running" | "done" | "failed" | "skipped" | "needs_review" | "stopped";
+
+export interface CardRun {
+  status: RunStatus;
+  summary?: string | null;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+  tool?: CliTool | null;
+  sessionId?: string | null;
+  exitCode?: number | null;
+}
+
+export interface CliInfo {
+  tool: CliTool;
+  label: string;
+  installed: boolean;
+  path?: string | null;
+  version?: string | null;
+  mcpReady: boolean;
+  installCommand: string;
+  docsUrl: string;
+  connectCommand: string;
+}
+
+export interface TerminalSessionInfo {
+  id: string;
+  tool: SessionTool;
+  title: string;
+  cwd: string;
+  projectId?: string | null;
+  planId?: string | null;
+  cardId?: string | null;
+  startedAt: number;
+  exitCode?: number | null;
+}
+
+export interface RunPreflight {
+  projectId?: string | null;
+  projectName?: string | null;
+  projectPath?: string | null;
+  otherProjectThanPlan: boolean;
+  folderExists: boolean;
+  isGitRepo: boolean;
+  dirtyFiles?: number | null;
+  unfinishedDependencies: { id: string; title: string; status: RunStatus }[];
+  runningSessionId?: string | null;
+  othersRunningInFolder: string[];
+  mcpServerUp: boolean;
+  defaultCli?: CliTool | null;
+}
+
+/** A folder on disk that plans belong to. Machine-local; never synced to peers. */
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  createdAt: number;
+  lastOpenedAt: number;
+  defaultCli?: CliTool | null;
+}
+
+export interface ProjectHealth {
+  exists: boolean;
+  isDir: boolean;
+  isGitRepo: boolean;
 }
 
 export interface Feedback {
@@ -37,9 +154,22 @@ export interface Feedback {
   ownerUserId?: string;
   ownerUsername?: string;
   ownerAvatarSeed?: string;
+  /** Closed by the user. */
+  resolved?: boolean;
+  /** Typed into a live agent session when it was sent. */
+  sentToAgent?: boolean;
+  /** The thread after `text` and the first `answer`, oldest first. */
+  replies?: FeedbackReply[];
+}
+
+export interface FeedbackReply {
+  author: "user" | "agent";
+  text: string;
+  timestamp: number;
 }
 
 export interface AppState {
+  projects: Project[];
   plans: Plan[];
   feedbacks: Feedback[];
   positions: Record<string, Record<string, { x: number; y: number }>>;
@@ -174,4 +304,30 @@ export interface PlanHistory {
   limit?: number;
   hasMore?: boolean;
   hasPrevious?: boolean;
+}
+
+/** Per-machine defaults a CLI session starts with. Empty means the CLI's own default. */
+export interface ProviderSettings {
+  model: string;
+  effort: string;
+  permissionMode: string;
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
+}
+
+export type NewFolderPolicy = "create" | "existing_only";
+
+export interface McpSettings {
+  newFolderPolicy: NewFolderPolicy;
+  defaultProjectId: string | null;
+}
+
+export interface McpConnectionInfo {
+  httpUrl: string;
+  stdioCommand: string | null;
+  stdioArgs: string[];
+  claudeDesktopConfig: string | null;
 }

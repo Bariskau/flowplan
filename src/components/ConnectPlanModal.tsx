@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Sheet } from "./ui/Sheet";
 import { Check, Copy, LinkSimple, PlugsConnected, Sparkle, X } from "@phosphor-icons/react";
 import type { CollabSession, ConnectPlanDraft, Plan } from "../types";
 import {
@@ -105,11 +106,11 @@ export default function ConnectPlanModal({
 
   return (
     <div
-      className="fixed inset-0 bg-black/30 backdrop-blur-sm z-[1000] flex items-center justify-center animate-modal-overlay"
+      className="fixed inset-0 fp-scrim z-[1000] flex items-center justify-center animate-modal-overlay"
       onClick={onClose}
     >
-      <div
-        className="relative w-[440px] max-h-[84vh] flex flex-col animate-modal-in rounded-xl overflow-hidden border border-white/[0.08] bg-[rgba(32,33,36,0.95)]"
+      <Sheet
+        className="relative w-[440px] max-h-[84vh] flex flex-col animate-modal-in rounded-[22px] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <IconButton
@@ -207,7 +208,7 @@ export default function ConnectPlanModal({
                   className="fp-input"
                 />
                 <IconButton
-                  variant="glassy"
+                  variant="secondary"
                   size="md"
                   onClick={() => copyField("room", draft.roomId)}
                   label="Copy room id"
@@ -226,7 +227,7 @@ export default function ConnectPlanModal({
                   className="fp-input"
                 />
                 <IconButton
-                  variant="glassy"
+                  variant="secondary"
                   size="md"
                   onClick={() => copyField("secret", draft.joinSecret)}
                   label="Copy session secret"
@@ -272,7 +273,7 @@ export default function ConnectPlanModal({
 
         <div className="px-6 pt-4 pb-6 shrink-0 flex flex-col gap-2">
           <Button
-            variant="glassy"
+            variant="secondary"
             size="md"
             icon={<PlugsConnected size={13} weight="bold" />}
             onClick={submit}
@@ -293,7 +294,7 @@ export default function ConnectPlanModal({
             Close
           </Button>
         </div>
-      </div>
+      </Sheet>
     </div>
   );
 }
