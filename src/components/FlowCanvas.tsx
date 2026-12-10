@@ -2,8 +2,7 @@ import React, { useMemo, useCallback, useRef, useEffect, useState } from "react"
 import { Sheet } from "./ui/Sheet";
 import {
   ReactFlow,
-  Background,
-  BackgroundVariant,
+  useStoreApi,
   useNodesState,
   useEdgesState,
   ReactFlowProvider,
@@ -30,35 +29,56 @@ import { formatCardRef } from "../lib/refs";
 import CardNode, { type CardNodeData } from "./CardNode";
 
 
-/* ---- Bright dots overlay: second Background layer, same viewport math as base ---- */
-const BG_GAP = 18;
-const BG_BRIGHT_SIZE = 1.15;
+/* ---- Dot grid ----
+   Dots keep one size on screen whatever the zoom, like Figma or Stitch: the
+   grid spacing follows the zoom, and when it gets too dense it doubles, so
+   the grid never turns to mush or vanishes when zoomed out. The viewport is
+   read from the store and written to CSS variables (no React render while
+   panning). A second, brighter copy of the grid lights up under the pointer. */
+const GRID_GAP = 16;
+const MIN_SCREEN_GAP = 9;
+const MAX_SCREEN_GAP = 18;
 
-/**
- * The dots near the pointer light up. The glow lives in CSS variables set
- * straight on the layer (no React render per mouse move, no blur filter over
- * the whole canvas). Scrolling, zooming or dragging the canvas lets it fade out
- * slowly instead of leaving a lit patch over dots that moved away.
- */
-function BrightDotsOverlay({ containerRef }: { containerRef: React.RefObject<HTMLDivElement | null> }) {
+function DotGrid({ containerRef }: { containerRef: React.RefObject<HTMLDivElement | null> }) {
+  const store = useStoreApi();
+  const gridRef = useRef<HTMLDivElement>(null);
+
+  // Follow the viewport.
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    let last = "";
+    const apply = (transform: [number, number, number]) => {
+      const [x, y, zoom] = transform;
+      let gap = GRID_GAP * zoom;
+      while (gap < MIN_SCREEN_GAP) gap *= 2;
+      while (gap > MAX_SCREEN_GAP) gap /= 2;
+      const key = `${x}|${y}|${gap}`;
+      if (key === last) return;
+      last = key;
+      grid.style.setProperty("--fp-grid-gap", `${gap}px`);
+      grid.style.setProperty("--fp-grid-x", `${x - gap / 2}px`);
+      grid.style.setProperty("--fp-grid-y", `${y - gap / 2}px`);
+    };
+    apply(store.getState().transform);
+    return store.subscribe((state) => apply(state.transform));
+  }, [store]);
+
+  // The glow under the pointer; scrolling, zooming or dragging lets it fade slowly.
   useEffect(() => {
     const container = containerRef.current;
-    const layer = container?.querySelector<SVGElement>(".fp-bright-dots");
+    const layer = gridRef.current?.querySelector<HTMLElement>(".fp-bright-dots");
     if (!container || !layer) return;
-
     let idleTimer = 0;
     let frame = 0;
     let x = 0;
     let y = 0;
-
     const fade = (slow: boolean) => {
       window.clearTimeout(idleTimer);
       layer.classList.toggle("fp-bright-dots--slow", slow);
       layer.classList.remove("fp-bright-dots--on");
     };
-
     const onMove = (event: MouseEvent) => {
-      // Dragging pans the canvas under the pointer: let the glow go.
       if (event.buttons !== 0) {
         fade(true);
         return;
@@ -66,20 +86,19 @@ function BrightDotsOverlay({ containerRef }: { containerRef: React.RefObject<HTM
       const rect = container.getBoundingClientRect();
       x = event.clientX - rect.left;
       y = event.clientY - rect.top;
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        layer.style.setProperty("--fp-mx", `${x}px`);
-        layer.style.setProperty("--fp-my", `${y}px`);
-        layer.classList.remove("fp-bright-dots--slow");
-        layer.classList.add("fp-bright-dots--on");
-      });
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          layer.style.setProperty("--fp-mx", `${x}px`);
+          layer.style.setProperty("--fp-my", `${y}px`);
+          layer.classList.remove("fp-bright-dots--slow");
+          layer.classList.add("fp-bright-dots--on");
+        });
       window.clearTimeout(idleTimer);
       idleTimer = window.setTimeout(() => fade(true), 1500);
     };
     const onWheel = () => fade(true);
     const onLeave = () => fade(false);
-
     container.addEventListener("mousemove", onMove, { passive: true });
     container.addEventListener("wheel", onWheel, { passive: true });
     container.addEventListener("mouseleave", onLeave);
@@ -93,15 +112,10 @@ function BrightDotsOverlay({ containerRef }: { containerRef: React.RefObject<HTM
   }, [containerRef]);
 
   return (
-    <Background
-      id="fp-bright-dots"
-      variant={BackgroundVariant.Dots}
-      gap={BG_GAP}
-      size={BG_BRIGHT_SIZE}
-      color="#ffffff"
-      bgColor="transparent"
-      className="fp-bright-dots pointer-events-none"
-    />
+    <div ref={gridRef} className="react-flow__background fp-dot-grid" aria-hidden>
+      <div className="fp-dots" />
+      <div className="fp-dots fp-bright-dots" />
+    </div>
   );
 }
 
@@ -671,8 +685,7 @@ function FlowCanvasInner({
         proOptions={{ hideAttribution: true }}
         style={{ background: "transparent" }}
       >
-        <Background variant={BackgroundVariant.Dots} gap={18} size={0.8} color="#5a5a5a" bgColor="#202124" />
-        <BrightDotsOverlay containerRef={flowRef} />
+        <DotGrid containerRef={flowRef} />
       </ReactFlow>
 
       {/* Context menu */}

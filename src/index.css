@@ -1327,16 +1327,36 @@ mark.fp-word-removed {
 .fp-busy-dot { animation: fp-busy 1.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .fp-busy-dot { animation: none; } }
 
-/* Canvas: the dots under the pointer light up, then fade. */
+/* Canvas dot grid: fixed-size dots, spacing set from the viewport (FlowCanvas DotGrid). */
+.fp-dot-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: #202124;
+  --fp-grid-gap: 18px;
+  --fp-grid-x: 0px;
+  --fp-grid-y: 0px;
+}
+.fp-dots {
+  position: absolute;
+  inset: 0;
+  --fp-dot: rgba(255, 255, 255, 0.16);
+  background-image: radial-gradient(circle at center, var(--fp-dot) 0 0.7px, transparent 1.15px);
+  background-size: var(--fp-grid-gap) var(--fp-grid-gap);
+  background-position: var(--fp-grid-x) var(--fp-grid-y);
+}
+/* The dots under the pointer light up, then fade. */
 .fp-bright-dots {
+  --fp-dot: rgba(255, 255, 255, 0.95);
   --fp-mx: -500px;
   --fp-my: -500px;
+  background-image: radial-gradient(circle at center, var(--fp-dot) 0 0.85px, transparent 1.4px);
   opacity: 0;
   transition: opacity 0.35s ease;
   will-change: opacity;
-  -webkit-mask-image: radial-gradient(circle 120px at var(--fp-mx) var(--fp-my), #000 0%, transparent 100%);
-  mask-image: radial-gradient(circle 120px at var(--fp-mx) var(--fp-my), #000 0%, transparent 100%);
+  -webkit-mask-image: radial-gradient(circle 130px at var(--fp-mx) var(--fp-my), #000 0%, transparent 100%);
+  mask-image: radial-gradient(circle 130px at var(--fp-mx) var(--fp-my), #000 0%, transparent 100%);
 }
-.fp-bright-dots--on { opacity: 0.9; transition-duration: 0.25s; }
+.fp-bright-dots--on { opacity: 0.85; transition-duration: 0.25s; }
 .fp-bright-dots--slow { transition: opacity 1.1s cubic-bezier(0.32, 0.72, 0, 1); }
 @media (prefers-reduced-motion: reduce) { .fp-bright-dots { transition: none; } }
