@@ -133,6 +133,7 @@ function CardNode({ data, isConnectable }: NodeProps & { data: CardNodeData }) {
   const extraCount = card.files.length - visibleFiles.length;
 
   return (
+    <>
     <div
       className="group/card fp-card card-node flex cursor-grab flex-col"
       data-running={running}
@@ -265,21 +266,23 @@ function CardNode({ data, isConnectable }: NodeProps & { data: CardNodeData }) {
         )}
       </div>
 
-      {isConnectable !== false && (
-        <>
-          <Handle
-            type="target"
-            position={Position.Left}
-            className="!h-2.5 !w-2.5 !rounded-full !border-2 !border-[#1c1d22] !bg-white/30 !transition-colors hover:!bg-fp-accent"
-          />
-          <Handle
-            type="source"
-            position={Position.Right}
-            className="!h-2.5 !w-2.5 !rounded-full !border-2 !border-[#1c1d22] !bg-white/30 !transition-colors hover:!bg-fp-accent"
-          />
-        </>
-      )}
     </div>
+    {/* Outside the card: its overflow: hidden would cut the dots in half. */}
+    {isConnectable !== false && (
+      <>
+        <Handle
+          type="target"
+          position={Position.Left}
+          className="!h-2.5 !w-2.5 !rounded-full !border-2 !border-[#1c1d22] !bg-white/30 !transition-colors hover:!bg-fp-accent"
+        />
+        <Handle
+          type="source"
+          position={Position.Right}
+          className="!h-2.5 !w-2.5 !rounded-full !border-2 !border-[#1c1d22] !bg-white/30 !transition-colors hover:!bg-fp-accent"
+        />
+      </>
+    )}
+    </>
   );
 }
 
