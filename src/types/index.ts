@@ -45,8 +45,18 @@ export interface Card {
   runHistory?: CardRun[];
   files: string[];
   dependencies: string[];
+  /** Kind and reason of a dependency, by its id. No note = blocks. */
+  dependencyNotes?: Record<string, DependencyNote>;
   fileChanges?: Record<string, FileChange>;
   order?: number;
+}
+
+/** blocks: waits for the other card. informs: reads it, does not wait. same_file: same file, one after the other. */
+export type DependencyKind = "blocks" | "informs" | "same_file";
+
+export interface DependencyNote {
+  kind: DependencyKind;
+  reason?: string;
 }
 
 export interface Plan {

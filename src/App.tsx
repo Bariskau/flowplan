@@ -192,6 +192,9 @@ function normalizePlan(plan: Plan | null) {
       projectId: card.projectId ?? null,
       files: [...card.files],
       dependencies: [...card.dependencies],
+      dependencyNotes: Object.keys(card.dependencyNotes ?? {})
+        .sort()
+        .map((id) => [id, card.dependencyNotes?.[id] ?? null]),
       order: card.order ?? 0,
       fileChanges: Object.keys(card.fileChanges ?? {})
         .sort()
@@ -269,6 +272,7 @@ function cardToAddPayload(card: Card) {
     projectId: card.projectId ?? null,
     files: card.files,
     dependencies: card.dependencies,
+    dependencyNotes: card.dependencyNotes ?? {},
     fileChanges: card.fileChanges ?? {},
     order: card.order,
   };
@@ -2265,6 +2269,9 @@ export default function App() {
           action.targetId,
           {
             dependencies: direction === "undo" ? action.beforeDependencies : action.afterDependencies,
+            // Notes ride along, so undoing an unlink brings its reason back.
+            dependencyNotes:
+              (direction === "undo" ? action.beforePlan : action.afterPlan).steps.find((card) => card.id === action.targetId)?.dependencyNotes ?? {},
           },
           source,
           base,
@@ -2510,7 +2517,13 @@ export default function App() {
     const afterPlan: Plan = {
       ...cloneValue(beforePlan),
       steps: beforePlan.steps.map((card) =>
-        card.id === targetId ? { ...card, dependencies: cloneValue(afterDependencies) } : cloneValue(card),
+        card.id === targetId
+          ? {
+              ...card,
+              dependencies: cloneValue(afterDependencies),
+              dependencyNotes: Object.fromEntries(Object.entries(card.dependencyNotes ?? {}).filter(([id]) => id !== sourceId)),
+            }
+          : cloneValue(card),
       ),
     };
     const action: UiUndoAction = {
@@ -3040,6 +3053,7 @@ export default function App() {
                 ...(updates.projectId !== undefined ? { projectId: updates.projectId || null } : {}),
                 ...(updates.files !== undefined ? { files: cloneValue(updates.files) } : {}),
                 ...(updates.dependencies !== undefined ? { dependencies: cloneValue(updates.dependencies) } : {}),
+                ...(updates.dependencyNotes !== undefined ? { dependencyNotes: cloneValue(updates.dependencyNotes) } : {}),
               };
               const optimisticPlan: Plan = {
                 ...cloneValue(beforePlan),

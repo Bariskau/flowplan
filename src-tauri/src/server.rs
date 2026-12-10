@@ -407,6 +407,10 @@ async fn import_plan(
                     .unwrap_or_else(|| dependency.clone())
             })
             .collect();
+        card.dependency_notes = std::mem::take(&mut card.dependency_notes)
+            .into_iter()
+            .map(|(id, note)| (imported_ids.get(&id).cloned().unwrap_or(id), note))
+            .collect();
     }
     let id = plan.id.clone();
     let title = plan.title.clone();
@@ -468,6 +472,7 @@ async fn add_card_rest(
         run_history: Vec::new(),
         files: input.files,
         dependencies: input.dependencies,
+        dependency_notes: input.dependency_notes,
         file_changes: input.file_changes.unwrap_or_default(),
         order: input.order.unwrap_or(next_order),
     };
@@ -530,6 +535,10 @@ async fn update_card_rest(
     if let Some(value) = input.dependencies {
         card.dependencies = value;
     }
+    if let Some(value) = input.dependency_notes {
+        card.dependency_notes = value;
+    }
+    card.prune_dependency_notes();
     if let Some(value) = input.file_changes {
         card.file_changes = value;
     }
@@ -677,6 +686,19 @@ async fn fork_plan_rest(
                         .get(dependency)
                         .cloned()
                         .unwrap_or_else(|| dependency.clone())
+                })
+                .collect(),
+            dependency_notes: card
+                .dependency_notes
+                .iter()
+                .map(|(dependency, note)| {
+                    (
+                        card_id_map
+                            .get(dependency)
+                            .cloned()
+                            .unwrap_or_else(|| dependency.clone()),
+                        note.clone(),
+                    )
                 })
                 .collect(),
             file_changes: card.file_changes.clone(),

@@ -27,7 +27,8 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { toPng } from "html-to-image";
-import type { Card, FileChange } from "../types";
+import type { Card, DependencyKind, FileChange } from "../types";
+import { DEPENDENCY_KIND_LABEL, blockingDependencies, criticalPathEdges, dependencyKind } from "../lib/dependencies";
 import { formatCardRef } from "../lib/refs";
 import CardNode, { type CardNodeData } from "./CardNode";
 
@@ -372,22 +373,43 @@ function computeLayout(cards: Card[]): Record<string, { x: number; y: number }> 
   return positions;
 }
 
-function cardsToEdges(cards: Card[]): Edge[] {
+/* Line style by kind: solid waits, dotted only informs, dashed shares a file. */
+const EDGE_DASH: Record<DependencyKind, string | undefined> = { blocks: undefined, informs: "1.5 4", same_file: "6 4" };
+
+function cardsToEdges(cards: Card[], hovered: string | null): Edge[] {
   const edges: Edge[] = [];
+  const critical = criticalPathEdges(cards);
+  const titles = new Map(cards.map((card) => [card.id, card.title]));
   for (const card of cards) {
     for (const dep of card.dependencies) {
+      const id = `e-${dep}-${card.id}`;
+      const kind = dependencyKind(card, dep);
+      const reason = card.dependencyNotes?.[dep]?.reason?.trim();
+      const onPath = critical.has(id);
       edges.push({
-        id: `e-${dep}-${card.id}`,
+        id,
         source: dep,
         target: card.id,
         animated: false,
+        ariaLabel: `${titles.get(card.id) ?? card.id}: ${DEPENDENCY_KIND_LABEL[kind].toLowerCase()} ${titles.get(dep) ?? dep}${reason ? `, ${reason}` : ""}`,
         style: {
-          stroke: "#3f3f46",
-          strokeDasharray: "4 3",
-          strokeWidth: 1.5,
+          stroke: onPath ? "#80868b" : "#4a4d51",
+          strokeDasharray: EDGE_DASH[kind],
+          strokeLinecap: "round",
+          strokeWidth: onPath ? 1.9 : 1.5,
           cursor: "pointer",
         },
-        className: "hover:!stroke-fp-danger transition-colors",
+        className: "fp-edge hover:!stroke-fp-danger transition-colors",
+        ...(hovered === id
+          ? {
+              label: `${DEPENDENCY_KIND_LABEL[kind]}${reason ? ` · ${reason}` : ""} · click to unlink`,
+              labelStyle: { fill: "#e8eaed", fontSize: 11.5, fontWeight: 500 },
+              labelBgStyle: { fill: "rgba(32, 33, 36, 0.94)", stroke: "rgba(218, 220, 224, 0.14)" },
+              labelBgPadding: [8, 5] as [number, number],
+              labelBgBorderRadius: 8,
+              zIndex: 10,
+            }
+          : {}),
       });
     }
   }
@@ -464,7 +486,7 @@ function FlowCanvasInner({
           onDelete: readOnly ? undefined : onDeleteCard,
           highlight: highlightMap[card.id] || null,
           projectName: projectNameOf({ projectNames }, card),
-          ready: card.dependencies.length > 0 && card.dependencies.every((id) => finished.has(id)),
+          ready: card.dependencies.length > 0 && blockingDependencies(card).every((id) => finished.has(id)),
           onRun: readOnly ? undefined : onRunCard,
           onSendToChat: readOnly ? undefined : onSendToChat,
         },
@@ -488,7 +510,8 @@ function FlowCanvasInner({
     readOnly,
   ]);
 
-  const initialEdges = useMemo(() => cardsToEdges(cards), [cards]);
+  const [hoveredEdge, setHoveredEdge] = useState<string | null>(null);
+  const initialEdges = useMemo(() => cardsToEdges(cards, hoveredEdge), [cards, hoveredEdge]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
@@ -740,6 +763,8 @@ function FlowCanvasInner({
         onPaneClick={handlePaneClick}
         onConnect={handleConnect}
         onEdgeClick={handleEdgeClick}
+        onEdgeMouseEnter={(_event, edge) => setHoveredEdge(edge.id)}
+        onEdgeMouseLeave={() => setHoveredEdge(null)}
         onSelectionChange={handleSelectionChange}
         onNodeContextMenu={handleNodeContextMenu}
         colorMode="dark"

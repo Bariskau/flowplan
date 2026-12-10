@@ -53,6 +53,8 @@ pub struct AddCardInput {
     pub files: Vec<String>,
     #[serde(default)]
     pub dependencies: Vec<String>,
+    #[serde(default)]
+    pub dependency_notes: HashMap<String, state::DependencyNote>,
     #[serde(rename = "fileChanges")]
     pub file_changes: Option<HashMap<String, state::FileChange>>,
     pub order: Option<u32>,
@@ -69,6 +71,7 @@ pub struct UpdateCardInput {
     pub project_id: Option<String>,
     pub files: Option<Vec<String>>,
     pub dependencies: Option<Vec<String>>,
+    pub dependency_notes: Option<HashMap<String, state::DependencyNote>>,
     #[serde(rename = "fileChanges")]
     pub file_changes: Option<HashMap<String, state::FileChange>>,
 }
@@ -121,6 +124,19 @@ fn fork_plan_snapshot(
                         .get(dependency)
                         .cloned()
                         .unwrap_or_else(|| dependency.clone())
+                })
+                .collect(),
+            dependency_notes: card
+                .dependency_notes
+                .iter()
+                .map(|(dependency, note)| {
+                    (
+                        card_id_map
+                            .get(dependency)
+                            .cloned()
+                            .unwrap_or_else(|| dependency.clone()),
+                        note.clone(),
+                    )
                 })
                 .collect(),
             file_changes: card.file_changes.clone(),
@@ -322,6 +338,10 @@ pub async fn import_plan(
                     .unwrap_or_else(|| dep.clone())
             })
             .collect();
+        card.dependency_notes = std::mem::take(&mut card.dependency_notes)
+            .into_iter()
+            .map(|(id, note)| (imported_ids.get(&id).cloned().unwrap_or(id), note))
+            .collect();
     }
     let id = plan.id.clone();
     let title = plan.title.clone();
@@ -510,6 +530,7 @@ pub async fn add_card(
         run_history: Vec::new(),
         files: card.files,
         dependencies: card.dependencies,
+        dependency_notes: card.dependency_notes,
         file_changes: card.file_changes.unwrap_or_default(),
         order: card.order.unwrap_or(next_order),
     };
@@ -582,6 +603,10 @@ pub async fn update_card(
     if let Some(value) = updates.dependencies {
         card.dependencies = value;
     }
+    if let Some(value) = updates.dependency_notes {
+        card.dependency_notes = value;
+    }
+    card.prune_dependency_notes();
     if let Some(value) = updates.file_changes {
         card.file_changes = value;
     }

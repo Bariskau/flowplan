@@ -180,6 +180,28 @@ pub fn normalize_change_type(raw: &str) -> String {
     .to_string()
 }
 
+/// How one card leans on another.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DependencyKind {
+    /// Needs the other card's result: it waits until that card is finished.
+    #[default]
+    Blocks,
+    /// Reads what the other card learned, but can start without it.
+    Informs,
+    /// Changes the same file, so the two run one after the other.
+    SameFile,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DependencyNote {
+    #[serde(default)]
+    pub kind: DependencyKind,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Card {
@@ -202,6 +224,10 @@ pub struct Card {
     pub files: Vec<String>,
     #[serde(default)]
     pub dependencies: Vec<String>,
+    /// Why each dependency exists and how strong it is, by dependency id.
+    /// A dependency without a note blocks: the old meaning of the list.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub dependency_notes: HashMap<String, DependencyNote>,
     #[serde(default)]
     pub file_changes: HashMap<String, FileChange>,
     #[serde(default)]
@@ -219,6 +245,23 @@ pub struct Card {
 pub const RUN_HISTORY_LIMIT: usize = 10;
 
 impl Card {
+    pub fn dependency_kind(&self, id: &str) -> DependencyKind {
+        self.dependency_notes.get(id).map(|note| note.kind).unwrap_or_default()
+    }
+
+    /// Dependencies the card must wait for: all but the `informs` ones.
+    pub fn blocking_dependencies(&self) -> impl Iterator<Item = &String> {
+        self.dependencies
+            .iter()
+            .filter(|id| self.dependency_kind(id) != DependencyKind::Informs)
+    }
+
+    /// Drops notes on dependencies the card no longer has.
+    pub fn prune_dependency_notes(&mut self) {
+        let dependencies = &self.dependencies;
+        self.dependency_notes.retain(|id, _| dependencies.contains(id));
+    }
+
     /// Moves the current run into the history before a new one replaces it.
     /// A card that never ran has nothing to keep.
     pub fn archive_run(&mut self) {
@@ -1016,6 +1059,7 @@ fn are_cards_equal(before: &Card, after: &Card) -> bool {
         && before.order == after.order
         && are_string_vectors_equal(&before.files, &after.files)
         && are_string_vectors_equal(&before.dependencies, &after.dependencies)
+        && before.dependency_notes == after.dependency_notes
         && before.file_changes == after.file_changes
 }
 
@@ -1395,6 +1439,7 @@ mod tests {
             run_history: Vec::new(),
             files: Vec::new(),
             dependencies: dependencies.iter().map(|d| d.to_string()).collect(),
+            dependency_notes: HashMap::new(),
             file_changes: HashMap::new(),
             order: 0,
         }

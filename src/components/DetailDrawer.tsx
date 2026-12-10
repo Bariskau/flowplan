@@ -28,6 +28,9 @@ import Select from "./ui/Select";
 import { STATUS_COPY, relativeTime } from "./RunFlow";
 import { IS_MAC } from "../lib/platform";
 import { toolIcon, TOOL_LABEL } from "./TerminalPanel";
+import DropdownMenu, { DropdownItem } from "./ui/DropdownMenu";
+import { DEPENDENCY_KIND_HINT, DEPENDENCY_KIND_LABEL, dependencyKind, unorderedSameFileCards } from "../lib/dependencies";
+import type { DependencyKind, DependencyNote } from "../types";
 
 type FeedbackKind = "question" | "directive" | "issue";
 
@@ -92,6 +95,179 @@ function Kbd({ children }: { children: React.ReactNode }) {
 const ReturnKey = () => <ArrowElbowDownLeft size={10} weight="bold" aria-label="Enter" />;
 const ModKey = () => (IS_MAC ? <Command size={10} weight="bold" aria-label="Command" /> : <span>Ctrl</span>);
 const MOD_NAME = IS_MAC ? "⌘" : "Ctrl+";
+
+/* ---- Dependencies ---- */
+const KIND_ORDER: DependencyKind[] = ["blocks", "informs", "same_file"];
+/* Same dash as the canvas line, so the pill reads as a legend. */
+const KIND_DASH: Record<DependencyKind, string> = { blocks: "", informs: "1.5 3", same_file: "4 3" };
+
+function KindGlyph({ kind }: { kind: DependencyKind }) {
+  return (
+    <svg width="16" height="6" viewBox="0 0 16 6" aria-hidden className="shrink-0">
+      <line x1="1" y1="3" x2="15" y2="3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeDasharray={KIND_DASH[kind] || undefined} />
+    </svg>
+  );
+}
+
+function KindPill({ kind, editable, onChange }: { kind: DependencyKind; editable: boolean; onChange: (kind: DependencyKind) => void }) {
+  const pill = (
+    <span
+      className={`inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-full bg-[rgba(218,220,224,0.07)] px-2 text-[11px] font-medium text-[#bdc1c6] ${editable ? "hover:bg-[rgba(218,220,224,0.12)]" : ""}`}
+      title={DEPENDENCY_KIND_HINT[kind]}
+    >
+      <KindGlyph kind={kind} />
+      {DEPENDENCY_KIND_LABEL[kind]}
+      {editable && <CaretDown size={9} className="text-[#9aa0a6]" />}
+    </span>
+  );
+  if (!editable) return pill;
+  return (
+    <DropdownMenu trigger={<button type="button" className="border-none bg-transparent p-0" aria-label={`Kind: ${DEPENDENCY_KIND_LABEL[kind]}`}>{pill}</button>}>
+      {KIND_ORDER.map((option) => (
+        <DropdownItem
+          key={option}
+          onClick={() => onChange(option)}
+          icon={<KindGlyph kind={option} />}
+          label={DEPENDENCY_KIND_LABEL[option]}
+          description={DEPENDENCY_KIND_HINT[option]}
+          checked={option === kind}
+        />
+      ))}
+    </DropdownMenu>
+  );
+}
+
+function ReasonText({ reason, editable, onSave }: { reason: string; editable: boolean; onSave: (reason: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(reason);
+  if (editing) {
+    const commit = () => {
+      setEditing(false);
+      if (draft.trim() !== reason) onSave(draft.trim());
+    };
+    return (
+      <input
+        autoFocus
+        value={draft}
+        maxLength={200}
+        placeholder="What it needs from that card"
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") commit();
+          if (event.key === "Escape") {
+            setDraft(reason);
+            setEditing(false);
+          }
+        }}
+        className="mt-1 h-7 w-full rounded-[8px] border border-[rgba(218,220,224,0.18)] bg-black/20 px-2 text-[12px] text-[#e8eaed] outline-none focus:border-[#9aa0a6]"
+      />
+    );
+  }
+  if (!reason && !editable) return null;
+  return (
+    <button
+      type="button"
+      disabled={!editable}
+      onClick={() => setEditing(true)}
+      className={`mt-0.5 block w-full border-none bg-transparent p-0 text-left text-[12px] leading-snug ${reason ? "text-[#9aa0a6]" : "text-[#9aa0a6]/60"} ${editable ? "cursor-text hover:text-[#bdc1c6]" : ""}`}
+    >
+      {reason || "Add a reason"}
+    </button>
+  );
+}
+
+function DependenciesSection({
+  card,
+  allCards,
+  editable,
+  onSelectCard,
+  onSave,
+}: {
+  card: Card;
+  allCards: Card[];
+  editable: boolean;
+  onSelectCard: (id: string) => void;
+  onSave: (dependencies: string[], notes: Record<string, DependencyNote>) => void;
+}) {
+  const byId = new Map(allCards.map((candidate) => [candidate.id, candidate]));
+  const usedBy = allCards.filter((candidate) => candidate.dependencies.includes(card.id));
+  const clashes = editable ? unorderedSameFileCards(card, allCards) : [];
+  if (!card.dependencies.length && !usedBy.length && !clashes.length) return null;
+  const notes = card.dependencyNotes ?? {};
+  const setNote = (id: string, change: Partial<DependencyNote>) => {
+    const current = notes[id] ?? { kind: dependencyKind(card, id) };
+    onSave(card.dependencies, { ...notes, [id]: { ...current, ...change } });
+  };
+  const statusDot = (target: Card | undefined) => {
+    const status = target?.run?.status ?? "pending";
+    return <span className={`h-[7px] w-[7px] shrink-0 rounded-full ${STATUS_COPY[status]?.dot ?? "bg-white/25"}`} title={STATUS_COPY[status]?.label} />;
+  };
+
+  return (
+    <Section>
+      {card.dependencies.length > 0 && (
+        <>
+          <SectionLabel>Depends on</SectionLabel>
+          <div className="flex flex-col gap-2.5">
+            {card.dependencies.map((id) => {
+              const target = byId.get(id);
+              return (
+                <div key={id} className="flex items-start gap-2.5">
+                  <KindPill kind={dependencyKind(card, id)} editable={editable} onChange={(kind) => setNote(id, { kind })} />
+                  <div className="min-w-0 flex-1 pt-[2px]">
+                    <button
+                      type="button"
+                      onClick={() => target && onSelectCard(id)}
+                      className="flex max-w-full items-center gap-1.5 border-none bg-transparent p-0 text-left text-[13px] font-medium text-[#e8eaed] hover:underline"
+                    >
+                      {statusDot(target)}
+                      <span className="truncate">{target?.title ?? "A card that is no longer in the plan"}</span>
+                    </button>
+                    <ReasonText reason={notes[id]?.reason ?? ""} editable={editable} onSave={(reason) => setNote(id, { reason })} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+      {usedBy.length > 0 && (
+        <div className={card.dependencies.length ? "mt-3.5" : ""}>
+          <SectionLabel>Needed by</SectionLabel>
+          <div className="flex flex-wrap gap-1.5">
+            {usedBy.map((other) => (
+              <button
+                key={other.id}
+                type="button"
+                onClick={() => onSelectCard(other.id)}
+                className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-[rgba(218,220,224,0.12)] bg-transparent px-2.5 text-[12px] text-[#dadce0] hover:bg-[rgba(218,220,224,0.06)]"
+              >
+                {statusDot(other)}
+                <span className="truncate">{other.title}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {clashes.map(({ card: other, path }) => (
+        <div key={other.id} className="mt-3 flex items-center gap-2.5 rounded-[12px] bg-[rgba(218,220,224,0.05)] px-3 py-2.5">
+          <div className="min-w-0 flex-1 text-[12px] leading-snug text-[#bdc1c6]">
+            <span className="text-[#e8eaed]">{other.title}</span> also changes <span className="font-mono text-[11.5px]">{path.split("/").pop()}</span>, with no order between them.
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => onSave([...card.dependencies, other.id], { ...notes, [other.id]: { kind: "same_file", reason: `both change ${path}` } })}
+            title={`Run this card after "${other.title}"`}
+          >
+            Run after it
+          </Button>
+        </div>
+      ))}
+    </Section>
+  );
+}
 
 /* ---- Changes list ---- */
 const CHANGE_MARK: Record<string, { letter: string; label: string }> = {
@@ -556,6 +732,8 @@ function DetailDrawer({
   onResolveFeedback,
   onFileClick,
   onEditCard,
+  allCards,
+  onSelectCard,
   projects = [],
   planProjectId = null,
   runSection,
@@ -750,6 +928,13 @@ function DetailDrawer({
                 </div>
               )}
             </Section>
+            <DependenciesSection
+              card={card}
+              allCards={allCards}
+              editable={!readOnly && !!onEditCard}
+              onSelectCard={onSelectCard}
+              onSave={(dependencies, dependencyNotes) => onEditCard?.(planId, card.id, { dependencies, dependencyNotes })}
+            />
             <ChangesSection card={card} onFileClick={onFileClick} />
           </>
         )}

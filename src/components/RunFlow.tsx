@@ -25,6 +25,7 @@ import type { Card, CliInfo, CliTool, Plan, Project, RunPreflight, RunStatus } f
 import Button from "./ui/Button";
 import ConfirmDialog from "./ui/ConfirmDialog";
 import { toolIcon, TOOL_LABEL } from "./TerminalPanel";
+import { blockingDependencies } from "../lib/dependencies";
 
 const LAST_TOOL_KEY = "flowplan.run.lastTool";
 
@@ -737,7 +738,7 @@ export function readyCards(cards: Card[]): Card[] {
   return cards.filter((card) => {
     const status = card.run?.status ?? "pending";
     if (status !== "pending") return false;
-    return card.dependencies.every((id) => {
+    return blockingDependencies(card).every((id) => {
       const dependency = byId.get(id);
       return !dependency || SETTLED.includes(dependency.run?.status ?? "pending");
     });

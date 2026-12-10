@@ -97,8 +97,7 @@ pub async fn preflight_run(
         .and_then(|id| s.projects.iter().find(|project| project.id == id))
         .cloned();
     let unfinished_dependencies = card
-        .dependencies
-        .iter()
+        .blocking_dependencies()
         .filter_map(|id| plan.steps.iter().find(|candidate| &candidate.id == id))
         .filter(|dependency| !dependency.run.status.is_finished())
         .map(|dependency| DependencyState {

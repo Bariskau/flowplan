@@ -65,6 +65,14 @@ struct CardEntry {
     /// Cards that must be done first: existing card ids, or "$0", "$1", …
     /// for cards earlier in this same call, by index. Link only real needs.
     dependencies: Vec<String>,
+    /// Optional, one per dependency: its kind and a short reason. A
+    /// dependency with no note blocks.
+    #[serde(default)]
+    dependency_notes: Option<Vec<DependencyNoteEntry>>,
+    /// Set true for a card that can start right away, needing no other card.
+    /// Every other card in a plan that already has cards needs a dependency.
+    #[serde(default)]
+    independent: bool,
     /// Files the card changes. Start with a one-line summary per file
     /// (intent level); add code later with set_file_change.
     file_changes: Option<Vec<FileChangeEntry>>,
@@ -150,6 +158,9 @@ struct UpdateCardParams {
     files: Option<Vec<String>>,
     /// Replaces the card's dependencies (card ids). No cycles.
     dependencies: Option<Vec<String>>,
+    /// Sets the kind and reason of dependencies, by card id; others kept.
+    #[serde(default)]
+    dependency_notes: Option<Vec<DependencyNoteEntry>>,
     /// Merged by path: files you list are added or updated, others kept.
     file_changes: Option<Vec<FileChangeEntry>>,
     /// Paths whose proposed change should be dropped.
@@ -166,6 +177,22 @@ struct UpdateCardParams {
 /// - snippet: `hunks` with `after` only.
 /// - diff: every hunk has `before` (exact current text) and `after`.
 /// - full: `content` holds the whole new file (best for new files).
+/// Why a card depends on another, and whether it has to wait for it.
+#[derive(Debug, Deserialize, JsonSchema)]
+struct DependencyNoteEntry {
+    /// The dependency this note is about: a card id from `dependencies`, or
+    /// "$N" for a card earlier in the same add_cards call.
+    card: String,
+    /// blocks (default): needs that card's result and waits for it.
+    /// informs: reads what it learned but can start without it.
+    /// same_file: changes the same file, so the two go one after the other.
+    #[serde(default)]
+    kind: Option<state::DependencyKind>,
+    /// One short clause: what this card needs from the other.
+    #[serde(default)]
+    reason: Option<String>,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 struct FileChangeEntry {
     /// File path, relative to the project folder.
@@ -469,6 +496,12 @@ fn card_summary_json(projects: &[Project], plan: &Plan, card: &Card) -> serde_js
     if !card.dependencies.is_empty() {
         object.insert("dependencies".into(), serde_json::json!(card.dependencies));
     }
+    if !card.dependency_notes.is_empty() {
+        object.insert(
+            "dependencyNotes".into(),
+            serde_json::json!(card.dependency_notes),
+        );
+    }
     if !card.file_changes.is_empty() {
         object.insert(
             "fileChanges".into(),
@@ -641,12 +674,33 @@ impl PlannerHandler {
                 })
                 .collect();
 
-            if has_existing_cards && resolved_dependencies.is_empty() {
+            if has_existing_cards && resolved_dependencies.is_empty() && !entry.independent {
                 return Ok(CallToolResult::error(vec![Content::text(format!(
-                    "DEPENDENCY_REQUIRED: Card '{}' needs at least one dependency. Nothing was added.",
+                    "DEPENDENCY_REQUIRED: Card '{}' has no dependency. Link the card it needs, or pass independent: true if it can start right away. Nothing was added.",
                     entry.title
                 ))]));
             }
+            let resolve_ref = |reference: &str| -> String {
+                if let Some(idx) = reference.strip_prefix('$').and_then(|n| n.parse::<usize>().ok()) {
+                    if idx < generated_ids.len() {
+                        return generated_ids[idx].clone();
+                    }
+                }
+                reference.to_string()
+            };
+            let dependency_notes = match collect_dependency_notes(
+                entry.dependency_notes.unwrap_or_default(),
+                &resolved_dependencies,
+                resolve_ref,
+            ) {
+                Ok(notes) => notes,
+                Err(message) => {
+                    return Ok(tool_error(format!(
+                        "Card '{}': {message} Nothing was added.",
+                        entry.title
+                    )))
+                }
+            };
 
             let card_project = match entry.project_path.as_deref().map(str::trim) {
                 None | Some("") => None,
@@ -671,6 +725,7 @@ impl PlannerHandler {
                 run_history: Vec::new(),
                 files: entry.files,
                 dependencies: resolved_dependencies,
+                dependency_notes,
                 file_changes: {
                     let mut changes = HashMap::new();
                     if let Some(entries) = entry.file_changes {
@@ -914,12 +969,12 @@ impl PlannerHandler {
             exit_code: None,
         };
         let title = card.title.clone();
-        let dependencies = card.dependencies.clone();
+        let blocking: Vec<String> = card.blocking_dependencies().cloned().collect();
         let unfinished: Vec<String> = plan
             .steps
             .iter()
             .filter(|candidate| {
-                dependencies.contains(&candidate.id) && !candidate.run.status.is_finished()
+                blocking.contains(&candidate.id) && !candidate.run.status.is_finished()
             })
             .map(|candidate| candidate.title.clone())
             .collect();
@@ -978,7 +1033,7 @@ impl PlannerHandler {
             .filter(|candidate| {
                 candidate.run.status == RunStatus::Pending
                     && candidate.dependencies.contains(&finished_id)
-                    && candidate.dependencies.iter().all(|id| {
+                    && candidate.blocking_dependencies().all(|id| {
                         plan.steps
                             .iter()
                             .find(|dependency| &dependency.id == id)
@@ -1271,6 +1326,19 @@ impl PlannerHandler {
         if let Some(dependencies) = params.dependencies {
             card.dependencies = dependencies;
         }
+        if let Some(notes) = params.dependency_notes {
+            let dependencies = card.dependencies.clone();
+            match collect_dependency_notes(notes, &dependencies, |reference| {
+                reference.to_string()
+            }) {
+                Ok(notes) => card.dependency_notes.extend(notes),
+                Err(message) => {
+                    *plan = before_plan;
+                    return Ok(tool_error(format!("{message} The card was not changed.")));
+                }
+            }
+        }
+        card.prune_dependency_notes();
         if let Some(order) = params.order {
             card.order = order;
         }
@@ -1583,12 +1651,81 @@ fn validate(plan: &Plan) -> serde_json::Value {
             with_code += 1;
         }
     }
-    serde_json::json!({
+    let mut result = serde_json::json!({
         "ok": problems.is_empty(),
         "cards": plan.steps.len(),
         "problems": problems,
         "fileChanges": { "intent": intent, "withCode": with_code },
-    })
+    });
+    if let Some((waves, critical)) = plan_shape(plan) {
+        let named = |ids: &[String]| ids.iter().map(|id| title(id)).collect::<Vec<_>>();
+        result["waves"] = serde_json::json!(waves.iter().map(|wave| named(wave)).collect::<Vec<_>>());
+        result["criticalPath"] = serde_json::json!(named(&critical));
+    }
+    result
+}
+
+/// The plan as waves of cards that can run side by side (each wave waits
+/// only on earlier ones), and its longest chain of cards that must wait on
+/// each other. `informs` links do not make a card wait. None with a cycle.
+pub(crate) fn plan_shape(plan: &Plan) -> Option<(Vec<Vec<String>>, Vec<String>)> {
+    use std::collections::HashMap as Map;
+    let ids: std::collections::HashSet<&str> =
+        plan.steps.iter().map(|card| card.id.as_str()).collect();
+    let waits: Map<&str, Vec<&str>> = plan
+        .steps
+        .iter()
+        .map(|card| {
+            (
+                card.id.as_str(),
+                card.blocking_dependencies()
+                    .map(String::as_str)
+                    .filter(|id| ids.contains(id))
+                    .collect(),
+            )
+        })
+        .collect();
+    // Depth of each card = 1 + deepest card it waits on; `via` is that card.
+    let mut depth: Map<&str, usize> = Map::new();
+    let mut via: Map<&str, &str> = Map::new();
+    let mut ordered = plan.steps.iter().map(|card| card.id.as_str()).collect::<Vec<_>>();
+    ordered.sort_by_key(|id| plan.steps.iter().position(|card| card.id == *id));
+    for _ in 0..=plan.steps.len() {
+        let mut changed = false;
+        for id in &ordered {
+            if depth.contains_key(id) {
+                continue;
+            }
+            let deps = &waits[id];
+            if deps.iter().all(|dep| depth.contains_key(dep)) {
+                let deepest = deps.iter().max_by_key(|dep| depth[*dep]);
+                depth.insert(id, deepest.map_or(0, |dep| depth[dep] + 1));
+                if let Some(dep) = deepest {
+                    via.insert(id, dep);
+                }
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    if depth.len() != plan.steps.len() {
+        return None;
+    }
+    let levels = depth.values().copied().max().map_or(0, |max| max + 1);
+    let mut waves = vec![Vec::new(); levels];
+    for id in &ordered {
+        waves[depth[id]].push(id.to_string());
+    }
+    let mut critical = Vec::new();
+    let mut cursor = ordered.iter().copied().max_by_key(|id| depth[id]);
+    while let Some(id) = cursor {
+        critical.push(id.to_string());
+        cursor = via.get(id).copied();
+    }
+    critical.reverse();
+    Some((waves, critical))
 }
 
 fn guide_resources() -> Vec<rmcp::model::Resource> {
@@ -1908,6 +2045,41 @@ impl PlannerHandler {
     }
 }
 
+
+/// Turns note entries into the card's map, checking each names one of the
+/// card's own dependencies.
+fn collect_dependency_notes(
+    entries: Vec<DependencyNoteEntry>,
+    dependencies: &[String],
+    resolve: impl Fn(&str) -> String,
+) -> Result<HashMap<String, state::DependencyNote>, String> {
+    let mut notes = HashMap::new();
+    for entry in entries {
+        let id = resolve(entry.card.trim());
+        if !dependencies.contains(&id) {
+            return Err(format!(
+                "dependency_notes names '{}', which is not in this card's dependencies ({}).",
+                entry.card,
+                if dependencies.is_empty() { "none".to_string() } else { dependencies.join(", ") }
+            ));
+        }
+        notes.insert(
+            id,
+            state::DependencyNote {
+                kind: entry.kind.unwrap_or_default(),
+                reason: entry
+                    .reason
+                    .unwrap_or_default()
+                    .trim()
+                    .chars()
+                    .take(200)
+                    .collect(),
+            },
+        );
+    }
+    Ok(notes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1922,6 +2094,8 @@ mod tests {
             project_path: None,
             files: Vec::new(),
             dependencies: dependencies.iter().map(|d| d.to_string()).collect(),
+            dependency_notes: None,
+            independent: false,
             file_changes: None,
         }
     }
@@ -2096,5 +2270,25 @@ mod tests {
             serde_json::from_str(content["text"].as_str().unwrap()).unwrap();
         assert_eq!(listed.len(), 2);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn plan_shape_ignores_informs_links() {
+        let mut plan: Plan = serde_json::from_value(serde_json::json!({
+            "id": "p", "title": "P", "createdAt": 0, "updatedAt": 0,
+            "steps": [
+                { "id": "a", "title": "A", "type": "research", "description": "", "dependencies": [] },
+                { "id": "b", "title": "B", "type": "edit", "description": "", "dependencies": ["a"] },
+                { "id": "c", "title": "C", "type": "edit", "description": "", "dependencies": ["b"] },
+                { "id": "d", "title": "D", "type": "test", "description": "", "dependencies": ["a"],
+                  "dependencyNotes": { "a": { "kind": "informs" } } }
+            ]
+        }))
+        .unwrap();
+        let (waves, critical) = plan_shape(&plan).unwrap();
+        assert_eq!(waves, vec![vec!["a", "d"], vec!["b"], vec!["c"]]);
+        assert_eq!(critical, vec!["a", "b", "c"]);
+        plan.steps[0].dependencies = vec!["c".into()];
+        assert!(plan_shape(&plan).is_none());
     }
 }

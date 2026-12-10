@@ -68,6 +68,7 @@ function toCard(cardId: string, cardMap: Y.Map<unknown>): Card {
     type: (typeof cardMap.get("type") === "string" ? (cardMap.get("type") as string) : "edit") as Card["type"],
     files: parseJsonValue<string[]>(cardMap.get("files_json"), []),
     dependencies: parseJsonValue<string[]>(cardMap.get("dependencies_json"), []),
+    dependencyNotes: parseJsonValue<Card["dependencyNotes"]>(cardMap.get("dependency_notes_json"), undefined),
     fileChanges: parseJsonValue<Record<string, NonNullable<Card["fileChanges"]>[string]>>(
       cardMap.get("file_changes_json"),
       {},
@@ -145,6 +146,7 @@ export class FlowPlanCollabDoc {
         cardMap.set("order", card.order ?? 0);
         cardMap.set("files_json", JSON.stringify(card.files ?? []));
         cardMap.set("dependencies_json", JSON.stringify(card.dependencies ?? []));
+        cardMap.set("dependency_notes_json", JSON.stringify(card.dependencyNotes ?? {}));
         cardMap.set("file_changes_json", JSON.stringify(card.fileChanges ?? {}));
         // Run status is shown to peers; the terminal itself stays on the
         // machine that runs it.
