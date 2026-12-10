@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
 import { X } from "@phosphor-icons/react";
 import { Sheet } from "./Sheet";
@@ -14,7 +15,9 @@ interface ModalProps {
 
 /** A centred modal: a header with its title and close button, a body that scrolls, and a footer row. */
 export default function Modal({ title, subtitle, onClose, footer, width = 440, children }: ModalProps) {
-  return (
+  // Portalled: an ancestor with backdrop-filter would trap a fixed overlay
+  // inside it and keep its own blur from working.
+  return createPortal(
     <div className="fixed inset-0 z-[1000] flex items-center justify-center fp-scrim animate-modal-overlay" onClick={onClose}>
       <Sheet
         role="dialog"
@@ -38,7 +41,8 @@ export default function Modal({ title, subtitle, onClose, footer, width = 440, c
           <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-[rgba(218,220,224,0.08)] bg-black/[0.08] px-6 py-3.5">{footer}</footer>
         )}
       </Sheet>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

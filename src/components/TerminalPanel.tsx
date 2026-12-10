@@ -117,6 +117,10 @@ interface TerminalPanelProps {
   open: boolean;
   onClose: () => void;
   width: number;
+  /** The widest the panel may get without covering the sidebar. */
+  maxWidth: number;
+  maximized: boolean;
+  onToggleMaximized: () => void;
   onResize: (width: number) => void;
   /** Project for new sessions started from the + menu. */
   project: Project | null;
@@ -132,7 +136,7 @@ interface TerminalPanelProps {
  * The agent panel, floating on the right: which run this is and how it is
  * going on top (with Stop), and the agent's own conversation below it.
  */
-export default function TerminalPanel({ open, onClose, width, onResize, project, planId, findCard, onShowCard, onError }: TerminalPanelProps) {
+export default function TerminalPanel({ open, onClose, width, maxWidth, maximized, onToggleMaximized, onResize, project, planId, findCard, onShowCard, onError }: TerminalPanelProps) {
   const { list, activeId } = useTerminals();
   // One chat: the plan's (or, before a plan exists, the folder's). Card runs
   // are workers: the panel shows one only when it is picked from the Runs menu.
@@ -157,7 +161,6 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
   const hostRef = useRef<HTMLDivElement>(null);
   const [confirmStop, setConfirmStop] = useState<TerminalEntry | null>(null);
   const [copied, setCopied] = useState(false);
-  const [maximized, setMaximized] = useState(false);
   const [resizing, setResizing] = useState(false);
 
   // Show the active session's own DOM node in the host.
@@ -204,8 +207,7 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
       event.preventDefault();
       const startX = event.clientX;
       const startWidth = width;
-      const max = Math.max(MIN_WIDTH, window.innerWidth - 120);
-      setMaximized(false);
+      const max = Math.max(MIN_WIDTH, maxWidth);
       setResizing(true);
       const onMove = (move: PointerEvent) => {
         onResize(Math.round(Math.min(max, Math.max(MIN_WIDTH, startWidth + (startX - move.clientX)))));
@@ -218,7 +220,7 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
     },
-    [width, onResize],
+    [width, maxWidth, onResize],
   );
 
   const installed = useInstalledAgents();
@@ -285,12 +287,12 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
     <section
       aria-label="Agent"
       className={`fp-dock-right fp-agent ${resizing ? "select-none" : ""}`}
-      style={{ width: maximized ? "min(100%, calc(100vw - 120px))" : width, maxWidth: "calc(100vw - 120px)", transition: resizing ? "none" : "width 0.3s cubic-bezier(0.32,0.72,0,1)" }}
+      style={{ width, transition: resizing ? "none" : "width 0.3s cubic-bezier(0.32,0.72,0,1)" }}
     >
       {/* Resize from the left edge */}
       <div
         onPointerDown={startResize}
-        onDoubleClick={() => setMaximized((value) => !value)}
+        onDoubleClick={onToggleMaximized}
         className="group/resize absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize"
         role="separator"
         aria-orientation="vertical"
@@ -405,7 +407,7 @@ export default function TerminalPanel({ open, onClose, width, onResize, project,
         {iconBtn(
           maximized ? "Restore size" : "Expand",
           maximized ? <ArrowsInSimple size={15} /> : <ArrowsOutSimple size={15} />,
-          () => setMaximized((value) => !value),
+          onToggleMaximized,
           maximized,
         )}
         {iconBtn("Hide (⌘J) — the chat keeps running", <X size={15} />, onClose)}

@@ -81,6 +81,7 @@ export default function App() {
   const [codeViewer, setCodeViewer] = useState<{ path: string; change: FileChange; cardId: string } | null>(null);
   const [histOpen, setHistOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [startProjectId, setStartProjectId] = useState<string | null>(null);
   // Re-render when terminal sessions start or end (the chat a card can go to).
   useSyncExternalStore(terminals.subscribe, terminals.getVersion);
   const {
@@ -88,6 +89,9 @@ export default function App() {
     sidebarWidth,
     sidebarResizing,
     agentWidth,
+    agentMaxWidth,
+    agentMaximized,
+    toggleAgentMaximized,
     setAgentWidth,
     toggleSidebar,
     startSidebarResize,
@@ -481,7 +485,8 @@ export default function App() {
   const handleDeletePlan = useCallback(async (id: string) => {
     pending.tick();
     setPlans((prev) => prev.filter((p) => p.id !== id));
-    setActivePlanId((prev) => (prev === id ? null : prev));
+    // The next plan in the list takes the deleted one's place.
+    setActivePlanId((prev) => (prev === id ? (plansRef.current.find((candidate) => candidate.id !== id)?.id ?? null) : prev));
     closeRoomsForPlan(id);
     api.deletePlan(id, apiBaseForPlan(id), sessionIdForPlan(id)).catch(() => {});
   }, [closeRoomsForPlan, pending]);
@@ -645,7 +650,16 @@ export default function App() {
           onTogglePin={handleTogglePin}
           onImport={importPlan}
           onNewPlan={handleNewPlan}
-          onPlanWithAgent={api.isDesktop() ? () => void handlePlanWithAgent() : undefined}
+          onPlanWithAgent={
+            api.isDesktop()
+              ? () => {
+                  // The start screen: describe the change there, in the open plan's project.
+                  setStartProjectId(plan?.projectId ?? null);
+                  setActivePlanId(null);
+                  setSelectedCardId(null);
+                }
+              : undefined
+          }
           onOpenSettings={handleOpenSettings}
           connected={connected}
           onConnectPlan={handleOpenConnectModal}
@@ -686,11 +700,12 @@ export default function App() {
         <div className="fp-stage">
       <div className="absolute inset-0">
         {!plan ? (
-          <div className="absolute inset-y-0 right-0" style={{ left: "var(--fp-sidebar-w, 0px)" }}>
+          <div className="absolute inset-y-0 right-0" style={{ left: "var(--fp-sidebar-w, 0px)", right: "var(--fp-agent-over, 0px)" }}>
           <EmptyStart
             connected={connected}
             desktop={api.isDesktop()}
             projects={projects}
+            defaultProjectId={startProjectId}
             defaultAgent={defaultAgent}
             onStart={(projectId, tool, message) => void handlePlanWithAgent(projectId, tool, message)}
             onChooseFolder={() => chooseProjectFolder("Choose the project to plan in")}
@@ -730,7 +745,7 @@ export default function App() {
             />
             </div>
             {plan.steps.length === 0 && !canvasReadOnly && (
-              <div className="pointer-events-none absolute inset-y-0 right-0" style={{ left: "var(--fp-sidebar-w, 0px)" }}>
+              <div className="pointer-events-none absolute inset-y-0 right-0" style={{ left: "var(--fp-sidebar-w, 0px)", right: "var(--fp-agent-over, 0px)" }}>
                 <EmptyStart
                   connected={connected}
                   desktop={api.isDesktop()}
@@ -953,6 +968,9 @@ export default function App() {
             {api.isDesktop() && (
               <TerminalPanel
                 width={agentWidth}
+                maxWidth={agentMaxWidth}
+                maximized={agentMaximized}
+                onToggleMaximized={toggleAgentMaximized}
                 onResize={setAgentWidth}
                 findCard={(planId, cardId) => plans.find((candidate) => candidate.id === planId)?.steps.find((step) => step.id === cardId)}
                 open={terminalOpen}
