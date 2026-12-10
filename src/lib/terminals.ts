@@ -22,6 +22,9 @@ export interface TerminalEntry {
   unread: boolean;
   /** Card references pasted into this session. */
   references: Set<string>;
+  /** The agent is in the middle of a turn (not waiting for the person). */
+  busy: boolean;
+  lastOutput?: number;
   chips: { redraw: () => void; dispose: () => void };
 }
 
@@ -92,6 +95,7 @@ class TerminalStore {
         const entry = this.entries.get(event.payload.sessionId);
         if (!entry) return;
         entry.info = { ...entry.info, exitCode: event.payload.exitCode };
+        entry.busy = false;
         entry.term.write(
           `\r\n\x1b[2m── Process exited with code ${event.payload.exitCode}. Close this tab or start a new session. ──\x1b[0m\r\n`,
         );
@@ -242,7 +246,7 @@ class TerminalStore {
 
   private createEntry(info: TerminalSessionInfo, term: Terminal, fit: FitAddon, element: HTMLDivElement) {
     const references = new Set<string>();
-    const entry: TerminalEntry = { info, term, fit, element, unread: false, references, chips: attachChips(term, element, references) };
+    const entry: TerminalEntry = { info, term, fit, element, unread: false, busy: false, references, chips: attachChips(term, element, references) };
     this.entries.set(info.id, entry);
     if (!this.order.includes(info.id)) this.order.push(info.id);
     term.onData((data) => {
@@ -305,6 +309,7 @@ class TerminalStore {
         return;
       }
       entry.term.write(text);
+      this.noteOutput(entry);
       if (this.activeId !== entry.info.id && !entry.unread) {
         entry.unread = true;
         this.emit();
@@ -334,11 +339,47 @@ class TerminalStore {
       await api
         .ptyAttach(info.id, (bytes) => {
           entry.term.write(colours.convert(bytes));
+          this.noteOutput(entry);
         })
         .catch(() => {});
     }
     if (sessions.length && !this.activeId) this.activeId = sessions[sessions.length - 1].id;
     this.emit();
+  }
+
+  private busyChecks = new Map<string, number>();
+
+  /**
+   * Whether the agent is mid-turn, read from its own footer: Claude Code and
+   * Codex show "esc to interrupt" only while they work. Agents without that
+   * hint count as busy while output keeps arriving.
+   */
+  private noteOutput(entry: TerminalEntry) {
+    const id = entry.info.id;
+    const check = () => {
+      const buffer = entry.term.buffer.active;
+      const lines: string[] = [];
+      for (let row = Math.max(0, buffer.baseY + entry.term.rows - 8); row < buffer.baseY + entry.term.rows; row += 1) {
+        lines.push(buffer.getLine(row)?.translateToString(true) ?? "");
+      }
+      const footer = /esc to interrupt/i.test(lines.join("\n"));
+      const quietFor = Date.now() - (entry.lastOutput ?? 0);
+      const busy = entry.info.exitCode == null && (footer || (entry.info.tool === "agy" && quietFor < 2500));
+      if (busy !== entry.busy) {
+        entry.busy = busy;
+        this.emit();
+      }
+    };
+    entry.lastOutput = Date.now();
+    window.clearTimeout(this.busyChecks.get(id));
+    // Once after the burst settles, and again later in case the screen goes quiet.
+    this.busyChecks.set(
+      id,
+      window.setTimeout(() => {
+        check();
+        this.busyChecks.set(id, window.setTimeout(check, 3000));
+      }, 250),
+    );
   }
 
   async kill(id: string) {

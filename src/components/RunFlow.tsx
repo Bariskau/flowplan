@@ -650,63 +650,62 @@ export function RunSection({
   const running = run.status === "running";
   const settled = run.status !== "pending" && !running;
 
+  // Quiet extras next to the main action, only where they mean something.
+  const extras: { label: string; status: "pending" | "done" | "failed" | "skipped" }[] = [];
+  if (run.status === "needs_review" || run.status === "failed" || run.status === "pending") extras.push({ label: "Mark done", status: "done" });
+  if (run.status === "needs_review") extras.push({ label: "Mark failed", status: "failed" });
+  if (run.status === "pending") extras.push({ label: "Skip", status: "skipped" });
+  if (settled) extras.push({ label: "Reset", status: "pending" });
+  const showActions = canRun && (!planRunning || running);
+
   return (
-    <div className="mx-4 mt-4 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3">
-      <div className="flex items-center gap-2">
-        <span className={`h-2 w-2 shrink-0 rounded-full ${copy.dot}`} />
-        <span className="text-[12px] font-medium text-white/85">{copy.label}</span>
+    <div className="mx-4 mt-4">
+      <div className="flex h-9 items-center gap-2 pl-1">
+        <span className={`h-[7px] w-[7px] shrink-0 rounded-full ${copy.dot} ${running ? "fp-busy-dot" : ""}`} />
+        <span className="shrink-0 text-[12.5px] font-medium text-white/85">{copy.label}</span>
         {run.tool && run.status !== "pending" && (
-          <span className="flex items-center gap-1 text-[11px] text-white/35">
+          <span className="flex min-w-0 items-center gap-1 truncate text-[11.5px] text-white/40">
             · {toolIcon(run.tool, 11)} {TOOL_LABEL[run.tool]}
           </span>
         )}
-        <span className="ml-auto text-[10.5px] text-white/30">{relativeTime(run.finishedAt ?? run.startedAt)}</span>
+        {run.status !== "pending" && (
+          <span className="shrink-0 text-[11.5px] text-white/30">· {relativeTime(run.finishedAt ?? run.startedAt)}</span>
+        )}
+        {showActions && (
+          <button
+            type="button"
+            onClick={onRun}
+            className={`ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border-none px-3 text-[12px] font-medium transition-[background,transform] active:scale-[0.97] ${
+              running || settled ? "bg-white/[0.08] text-white/80 hover:bg-white/[0.13]" : "bg-white text-black hover:bg-white/90"
+            }`}
+          >
+            {running ? <TerminalWindow size={12} /> : <Play size={9} weight="fill" />}
+            {running ? "Watch" : settled ? "Run again" : "Run…"}
+          </button>
+        )}
       </div>
       {run.summary && (
-        <div className="mt-2">
+        <div className="mt-1 pl-1">
           <ClampedMarkdown text={run.summary} lines={4} fontSize={12.5} />
         </div>
       )}
       {canRun && planRunning && !running && (
-        <div className="mt-2.5 text-[12px] leading-snug text-white/45">
+        <div className="mt-1 pl-1 text-[12px] leading-snug text-white/45">
           {settled ? "The plan is running." : "The plan is running; this card starts in its turn."} Stop the plan run to run or change it by hand.
         </div>
       )}
-      {canRun && (!planRunning || running) && (
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          <Button
-            variant={running ? "secondary" : "accent"}
-            size="sm"
-            icon={running ? <TerminalWindow size={11} /> : <Play size={10} weight="fill" />}
-            onClick={onRun}
-          >
-            {running ? "Show terminal" : settled ? "Run again" : "Run…"}
-          </Button>
-          {(run.status === "needs_review" || run.status === "failed") && (
-            <Button variant="secondary" size="sm" icon={<Check size={11} />} onClick={() => onSetStatus(planId, card.id, "done")}>
-              Mark done
-            </Button>
-          )}
-          {run.status === "needs_review" && (
-            <Button variant="secondary" size="sm" onClick={() => onSetStatus(planId, card.id, "failed")}>
-              Mark failed
-            </Button>
-          )}
-          {run.status === "pending" && (
-            <Button variant="ghost" size="sm" onClick={() => onSetStatus(planId, card.id, "skipped")}>
-              Skip
-            </Button>
-          )}
-          {settled && (
-            <Button variant="ghost" size="sm" onClick={() => onSetStatus(planId, card.id, "pending")}>
-              Reset
-            </Button>
-          )}
-          {run.status === "pending" && (
-            <Button variant="ghost" size="sm" onClick={() => onSetStatus(planId, card.id, "done")}>
-              Mark done
-            </Button>
-          )}
+      {showActions && !running && extras.length > 0 && (
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 pl-1">
+          {extras.map((extra) => (
+            <button
+              key={extra.label}
+              type="button"
+              onClick={() => onSetStatus(planId, card.id, extra.status)}
+              className="border-none bg-transparent p-0 text-[11.5px] text-white/40 transition-colors hover:text-white/80"
+            >
+              {extra.label}
+            </button>
+          ))}
         </div>
       )}
     </div>

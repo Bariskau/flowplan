@@ -79,6 +79,9 @@ export default function EmptyStart({
   useSyncExternalStore(terminals.subscribe, terminals.getVersion);
   const working = plan ? terminals.chatTarget(plan.id) : project ? terminals.projectChat(project.id) : null;
   const workingLabel = working ? (AGENTS.find((candidate) => candidate.tool === working.info.tool)?.label ?? "The agent") : null;
+  // Mid-turn: the agent is busy, so the composer steps aside. Between turns
+  // the composer is back, and what is sent goes to the same chat.
+  const busy = !!working?.busy;
   const [tool, setTool] = useState<CliTool>(defaultAgent);
   const [installed, setInstalled] = useState<CliInfo[] | null>(null);
   const [text, setText] = useState("");
@@ -187,11 +190,11 @@ export default function EmptyStart({
             : "An agent reads the code and lays the work out as cards. Nothing runs until you say so."}
         </p>
 
-        {working && workingLabel ? (
+        {working && workingLabel && busy ? (
           <div className="fp-composer flex-row items-center gap-3.5 px-4 py-3.5" style={{ cursor: "default" }}>
             <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-white/[0.06]">
               <ProviderLogo tool={working.info.tool as CliTool} size={17} />
-              <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[#5ee38f] shadow-[0_0_0_2px_#26272d,0_0_8px_rgba(94,227,143,0.7)]" />
+              <span className="fp-busy-dot absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[#5ee38f] shadow-[0_0_0_2px_#26272d,0_0_8px_rgba(94,227,143,0.7)]" />
             </span>
             <span className="min-w-0 flex-1">
               <span className="line-clamp-2 block text-[13.5px] font-semibold leading-snug text-white/90">
@@ -206,6 +209,16 @@ export default function EmptyStart({
             </button>
           </div>
         ) : (
+        <>
+        {working && workingLabel && (
+          <div className="mb-2 flex items-center justify-center gap-2 text-[12px] text-white/45">
+            <span className="h-1.5 w-1.5 rounded-full bg-white/35" />
+            {workingLabel} is waiting for your reply.
+            <button type="button" onClick={() => onShowChat(working.info.id)} className="fp-empty-link">
+              Show chat
+            </button>
+          </div>
+        )}
         <form
           className="fp-composer"
           onSubmit={(event) => {
@@ -305,6 +318,7 @@ export default function EmptyStart({
             </button>
           </div>
         </form>
+        </>
         )}
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-1.5">

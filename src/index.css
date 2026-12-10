@@ -1317,3 +1317,8 @@ mark.fp-word-removed {
     background: rgba(255, 255, 255, 0.12);
   }
 }
+
+/* A working agent's dot breathes; an idle one stays still. */
+@keyframes fp-busy { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.8); } }
+.fp-busy-dot { animation: fp-busy 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .fp-busy-dot { animation: none; } }
