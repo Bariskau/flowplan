@@ -19,6 +19,7 @@ import type { Card, Feedback, FileChange, Project } from "../types";
 import Button from "./ui/Button";
 import IconButton from "./ui/IconButton";
 import Chip, { type ChipVariant } from "./ui/Chip";
+import ClampedMarkdown from "./ui/ClampedMarkdown";
 import TypePicker from "./ui/TypePicker";
 import SegmentedControl from "./ui/SegmentedControl";
 import { TYPE_CHIP, TYPE_GRADIENT } from "../lib/cardTypes";
@@ -512,11 +513,13 @@ function DetailDrawer({
           /* ======== VIEW MODE ======== */
           <>
             {/* Description */}
-            <div className="p-3 border-b border-fp-border">
+            <div className="mt-1 p-3 border-b border-fp-border">
               <div className="text-[10px] font-mono uppercase tracking-wider text-fp-dim mb-1.5">Description</div>
               <div className="text-[13px] select-text cursor-text">
-                <Md
+                <ClampedMarkdown
+                  key={card.id}
                   text={card.description || "*No description*"}
+                  lines={8}
                   fontSize={13}
                   color="rgba(255,255,255,0.55)"
                   lineHeight={1.7}

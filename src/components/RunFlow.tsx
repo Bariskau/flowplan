@@ -659,8 +659,8 @@ export function RunSection({
   const showActions = canRun && (!planRunning || running);
 
   return (
-    <div className="mx-4 mt-4">
-      <div className="flex h-9 items-center gap-2 pl-1">
+    <div className="mx-3 mt-3 rounded-2xl border border-white/[0.07] bg-[rgba(39,41,42,0.575)] px-3 py-2">
+      <div className="flex h-9 items-center gap-2">
         <span className={`h-[7px] w-[7px] shrink-0 rounded-full ${copy.dot} ${running ? "fp-busy-dot" : ""}`} />
         <span className="shrink-0 text-[12.5px] font-medium text-white/85">{copy.label}</span>
         {run.tool && run.status !== "pending" && (
@@ -685,17 +685,18 @@ export function RunSection({
         )}
       </div>
       {run.summary && (
-        <div className="mt-1 pl-1">
-          <ClampedMarkdown text={run.summary} lines={4} fontSize={12.5} />
+        <div className="mb-1 mt-1 select-text">
+          <div className="mb-1 text-[11px] font-medium text-white/40">Result</div>
+          <ClampedMarkdown text={run.summary} lines={3} fontSize={12} color="rgba(255,255,255,0.62)" />
         </div>
       )}
       {canRun && planRunning && !running && (
-        <div className="mt-1 pl-1 text-[12px] leading-snug text-white/45">
+        <div className="mb-1 mt-1 text-[12px] leading-snug text-white/45">
           {settled ? "The plan is running." : "The plan is running; this card starts in its turn."} Stop the plan run to run or change it by hand.
         </div>
       )}
       {showActions && !running && extras.length > 0 && (
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 pl-1">
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 border-t border-white/[0.06] pb-0.5 pt-2">
           {extras.map((extra) => (
             <button
               key={extra.label}
