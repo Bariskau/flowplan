@@ -12,14 +12,18 @@ import {
   Folder,
   FolderOpen,
   FolderDashed,
-  WarningCircle,
   ArrowSquareOut,
   LinkSimple,
   TerminalWindow,
+  Play,
+  Stop,
 } from "@phosphor-icons/react";
-import type { Plan, Project, ProjectHealth } from "../types";
-import IconButton from "./ui/IconButton";
-import DropdownMenu, { DropdownItem } from "./ui/DropdownMenu";
+import type { CliTool, Plan, Project, ProjectHealth } from "../types";
+import { DropdownItem } from "./ui/DropdownMenu";
+import { GlassButton } from "./liquid-glass/glass-button";
+import { toolIcon } from "./TerminalPanel";
+import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from "./liquid-glass/glass-button-group";
+import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuTrigger } from "./liquid-glass/glass-dropdown-menu";
 
 interface ToolbarProps {
   plan: Plan;
@@ -27,6 +31,14 @@ interface ToolbarProps {
   historyOpen: boolean;
   /** Absent outside the desktop app. */
   onToggleTerminal?: () => void;
+  /** Running the whole plan, card after card (desktop only). */
+  planRun?: {
+    running: boolean;
+    settled: number;
+    total: number;
+    onStart: (tool: CliTool) => void;
+    onStop: () => void;
+  };
   terminalOpen?: boolean;
   onExportSvg: () => void;
   onExportJson: () => void;
@@ -45,6 +57,8 @@ interface ToolbarProps {
   onMoveToNewFolder: () => void;
   onRelinkProject: (projectId: string) => void;
   onRevealProject: (projectId: string) => void;
+  /** Collaboration status and avatars, shown at the trailing end. */
+  presence?: React.ReactNode;
 }
 
 /* ---- Project chip: where this plan's agents run ---- */
@@ -63,63 +77,45 @@ function ProjectChip({
   const project = projects.find((candidate) => candidate.id === plan.projectId) ?? null;
   const missing = project ? projectHealth[project.id]?.exists === false : false;
 
-  const trigger = !project ? (
-    <button
-      type="button"
-      title="This plan has no project folder yet"
-      className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-fp-warning/30 bg-fp-warning/[0.06] px-2.5 py-1 text-[11px] font-medium text-fp-warning cursor-pointer"
-    >
-      <FolderDashed size={12} />
-      Choose folder
-    </button>
-  ) : (
-    <button
-      type="button"
-      title={missing ? `Folder not found: ${project.path}` : project.path}
-      className={`inline-flex max-w-[180px] items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
-        missing
-          ? "border-fp-danger/30 bg-fp-danger/[0.08] text-fp-danger"
-          : "border-white/[0.06] bg-white/[0.03] text-white/62 hover:text-white/85 hover:bg-white/[0.06]"
-      }`}
-    >
-      {missing ? <WarningCircle size={12} weight="fill" /> : <Folder size={12} />}
-      <span className="overflow-hidden text-ellipsis whitespace-nowrap">{project.name}</span>
-    </button>
-  );
-
   return (
-    <DropdownMenu trigger={trigger}>
-      {project && missing && (
-        <DropdownItem
-          onClick={() => onRelinkProject(project.id)}
-          icon={<LinkSimple size={14} />}
-          label="Relink folder…"
-          description={`Not found: ${project.path}`}
-          danger
-        />
-      )}
-      {project && !missing && (
-        <DropdownItem
-          onClick={() => onRevealProject(project.id)}
-          icon={<ArrowSquareOut size={14} />}
-          label="Reveal in Finder"
-          description={project.path}
-        />
-      )}
-      {projects.map((candidate) => (
-        <DropdownItem
-          key={candidate.id}
-          onClick={() => onMoveToProject(candidate.id)}
-          icon={<Folder size={14} />}
-          label={candidate.id === plan.projectId ? candidate.name : `Move to ${candidate.name}`}
-          checked={candidate.id === plan.projectId}
-        />
-      ))}
-      <DropdownItem onClick={onMoveToNewFolder} icon={<FolderOpen size={14} />} label="Choose another folder…" />
-      {project && (
-        <DropdownItem onClick={() => onMoveToProject(null)} icon={<FolderDashed size={14} />} label="Remove from project" />
-      )}
-    </DropdownMenu>
+    <GlassDropdownMenu>
+      <GlassDropdownMenuTrigger
+        className="!h-10 max-w-[220px] !gap-2 !px-3.5 !text-[13px]"
+        title={!project ? "This plan has no project folder yet" : missing ? `Folder not found: ${project.path}` : project.path}
+      >
+        <span className="relative inline-flex">
+          {project ? <Folder size={15} /> : <FolderDashed size={15} />}
+          {(missing || !project) && (
+            <span className="absolute -right-0.5 -top-0.5 h-[7px] w-[7px] rounded-full bg-[#f5b544] shadow-[0_0_0_2px_rgba(28,29,34,0.9)]" />
+          )}
+        </span>
+        <span className="truncate">{project ? project.name : "Choose folder"}</span>
+      </GlassDropdownMenuTrigger>
+      <GlassDropdownMenuContent align="start" className="z-[1300] max-w-[320px] overflow-hidden">
+        {project && missing && (
+          <DropdownItem
+            onClick={() => onRelinkProject(project.id)}
+            icon={<LinkSimple size={14} />}
+            label="Relink folder…"
+            description={`Not found: ${project.path}`}
+          />
+        )}
+        {project && !missing && (
+          <DropdownItem onClick={() => onRevealProject(project.id)} icon={<ArrowSquareOut size={14} />} label="Reveal in Finder" description={project.path} />
+        )}
+        {projects.map((candidate) => (
+          <DropdownItem
+            key={candidate.id}
+            onClick={() => onMoveToProject(candidate.id)}
+            icon={<Folder size={14} />}
+            label={candidate.id === plan.projectId ? candidate.name : `Move to ${candidate.name}`}
+            checked={candidate.id === plan.projectId}
+          />
+        ))}
+        <DropdownItem onClick={onMoveToNewFolder} icon={<FolderOpen size={14} />} label="Choose another folder…" />
+        {project && <DropdownItem onClick={() => onMoveToProject(null)} icon={<FolderDashed size={14} />} label="Remove from project" />}
+      </GlassDropdownMenuContent>
+    </GlassDropdownMenu>
   );
 }
 
@@ -135,23 +131,27 @@ function CopyRef({ planId }: { planId: string }) {
   }, [planId]);
 
   return (
-    <IconButton
-      variant="ghost"
-      size="sm"
+    <button
+      type="button"
       onClick={handleCopy}
-      label="Copy plan reference"
-      icon={copied ? <Check size={10} weight="bold" className="text-fp-accent" /> : <Copy size={10} weight="bold" />}
-      className={copied ? "text-fp-accent bg-fp-accent-dim" : ""}
-    />
+      aria-label="Copy plan reference"
+      title="Copy plan reference"
+      className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border-none bg-transparent transition-colors ${
+        copied ? "text-fp-accent" : "text-white/35 hover:bg-white/10 hover:text-white/80"
+      }`}
+    >
+      {copied ? <Check size={13} weight="bold" /> : <Copy size={13} />}
+    </button>
   );
 }
 
-/* ---- Toolbar ---- */
+/* ---- Toolbar: lives in the window's title bar ---- */
 function Toolbar({
   plan,
   onToggleHistory,
   historyOpen,
   onToggleTerminal,
+  planRun,
   terminalOpen,
   onExportSvg,
   onExportJson,
@@ -170,111 +170,100 @@ function Toolbar({
   onMoveToNewFolder,
   onRelinkProject,
   onRevealProject,
+  presence,
 }: ToolbarProps) {
+  const lit = (on: boolean | undefined, icon: React.ReactNode) => (
+    <span className={`grid h-7 w-7 place-items-center rounded-full transition-colors ${on ? "bg-white/[0.18] text-white" : ""}`}>{icon}</span>
+  );
   return (
-    <div className="h-[var(--spacing-fp-toolbar)] border border-white/8 bg-[rgba(32,33,36,0.58)] backdrop-blur-[28px] supports-[backdrop-filter]:backdrop-saturate-150 rounded-full inline-flex items-center gap-2 px-4 shrink-0 z-10 animate-toolbar-in">
-      {/* ---- Left: Title, count, CopyRef, Add ---- */}
-      <div className="flex items-center gap-2 min-w-0">
-        <ProjectChip
-          plan={plan}
-          projects={projects}
-          projectHealth={projectHealth}
-          onMoveToProject={onMoveToProject}
-          onMoveToNewFolder={onMoveToNewFolder}
-          onRelinkProject={onRelinkProject}
-          onRevealProject={onRevealProject}
-        />
-
-        <span className="text-[13px] font-semibold text-fp-text overflow-hidden text-ellipsis whitespace-nowrap leading-none tracking-tight min-w-0 flex-shrink">
+    <div className="flex min-w-0 flex-1 items-center gap-2.5" data-tauri-drag-region="deep">
+      {/* Leading: where the plan lives, and its name */}
+      <ProjectChip
+        plan={plan}
+        projects={projects}
+        projectHealth={projectHealth}
+        onMoveToProject={onMoveToProject}
+        onMoveToNewFolder={onMoveToNewFolder}
+        onRelinkProject={onRelinkProject}
+        onRevealProject={onRevealProject}
+      />
+      <div className="flex min-w-0 items-center gap-1.5 pl-1" data-tauri-drag-region="deep">
+        <h1 className="m-0 min-w-0 truncate text-[14px] font-semibold tracking-[-0.015em] text-white/95 [text-shadow:0_1px_8px_rgba(0,0,0,0.6)]">
           {planTitle}
-        </span>
-
-        <span className="text-[10px] text-fp-dim font-mono font-medium bg-fp-glass-hover px-1.5 py-0.5 rounded-fp-sm leading-none shrink-0 pt-1">
+        </h1>
+        <span className="shrink-0 rounded-full bg-white/[0.09] px-2 py-[3px] text-[11px] font-semibold tabular-nums leading-none text-white/60" title={`${plan.steps.length} cards`}>
           {plan.steps.length}
         </span>
-
         <CopyRef planId={planId} />
-
-        <div className="w-px h-4 bg-fp-border" />
-
-        <IconButton
-          variant="ghost"
-          size="sm"
-          onClick={onAddCard}
-          label="Add card"
-          icon={<Plus size={13} weight="bold" className="text-fp-accent" />}
-        />
       </div>
 
-      {/* ---- Right: History, Export ---- */}
-      <div className="flex items-center gap-1 shrink-0 ml-2">
-        <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full border border-white/[0.06] bg-white/[0.025]">
-          <span
-            title={!canUndo ? undoDisabledReason : undefined}
-            className={!canUndo && undoDisabledReason ? "inline-flex cursor-help" : "inline-flex"}
-          >
-            <IconButton
-              variant="ghost"
-              size="sm"
-              onClick={onUndo}
-              disabled={!canUndo}
-              label="Undo"
-              icon={<ArrowCounterClockwise size={12} weight="bold" />}
-              className={canUndo ? "" : "!text-white/15 hover:!bg-transparent"}
-            />
-          </span>
-          <span
-            title={!canRedo ? redoDisabledReason : undefined}
-            className={!canRedo && redoDisabledReason ? "inline-flex cursor-help" : "inline-flex"}
-          >
-            <IconButton
-              variant="ghost"
-              size="sm"
-              onClick={onRedo}
-              disabled={!canRedo}
-              label="Redo"
-              icon={<ArrowClockwise size={12} weight="bold" />}
-              className={canRedo ? "" : "!text-white/15 hover:!bg-transparent"}
-            />
-          </span>
-        </div>
+      <div className="min-w-4 flex-1 self-stretch" data-tauri-drag-region />
 
+      <GlassButtonGroup aria-label="Edit" material="clear">
+        <GlassButtonGroupItem aria-label="Add card" title="Add card" onClick={onAddCard}>
+          <Plus size={17} weight="bold" />
+        </GlassButtonGroupItem>
+        <GlassButtonGroupSeparator />
+        <GlassButtonGroupItem aria-label="Undo" title={canUndo ? "Undo (⌘Z)" : undoDisabledReason || "Nothing to undo"} onClick={onUndo} disabled={!canUndo}>
+          <ArrowCounterClockwise size={16} weight="bold" />
+        </GlassButtonGroupItem>
+        <GlassButtonGroupItem aria-label="Redo" title={canRedo ? "Redo (⇧⌘Z)" : redoDisabledReason || "Nothing to redo"} onClick={onRedo} disabled={!canRedo}>
+          <ArrowClockwise size={16} weight="bold" />
+        </GlassButtonGroupItem>
+      </GlassButtonGroup>
+
+      {planRun &&
+        (planRun.running ? (
+          <GlassButton onClick={planRun.onStop} className="!h-10 !gap-2 !px-4 !text-[13px]" title="Stop after the card that is running">
+            <span className="relative grid h-4 w-4 place-items-center">
+              <span className="absolute inset-0 animate-ping rounded-full bg-[#60a5fa]/40" />
+              <span className="h-2 w-2 rounded-full bg-[#60a5fa]" />
+            </span>
+            Running plan · {planRun.settled}/{planRun.total}
+            <Stop size={12} weight="fill" className="text-[#ff6b61]" />
+          </GlassButton>
+        ) : (
+          <GlassDropdownMenu>
+            <GlassDropdownMenuTrigger className="!h-10 !gap-2 !px-4 !text-[13px]" title="Run every card in dependency order">
+              <Play size={13} weight="fill" className="text-[#4ade80]" />
+              Run plan
+            </GlassDropdownMenuTrigger>
+            <GlassDropdownMenuContent align="end" className="z-[1300] max-w-[320px] overflow-hidden">
+              <DropdownItem icon={toolIcon("claude", 14)} label="Run with Claude Code" onClick={() => planRun.onStart("claude")} />
+              <DropdownItem icon={toolIcon("codex", 14)} label="Run with Codex" onClick={() => planRun.onStart("codex")} />
+              <DropdownItem icon={toolIcon("agy", 14)} label="Run with Antigravity" onClick={() => planRun.onStart("agy")} />
+            </GlassDropdownMenuContent>
+          </GlassDropdownMenu>
+        ))}
+
+      {presence}
+
+      <GlassButtonGroup aria-label="Views" material="clear">
         {onToggleTerminal && (
-          <IconButton
-            variant={terminalOpen ? "glassy" : "ghost"}
-            size="sm"
+          <GlassButtonGroupItem
+            aria-label="Agent panel"
+            aria-pressed={!!terminalOpen}
+            title="Agent panel (⌘J)"
             onClick={onToggleTerminal}
-            label="Terminal (⌘J)"
-            icon={<TerminalWindow size={13} weight="bold" />}
-            className={terminalOpen ? "bg-fp-glass-active border-fp-border-hover text-fp-text" : ""}
-          />
+          >
+            {lit(terminalOpen, <TerminalWindow size={17} />)}
+          </GlassButtonGroupItem>
         )}
-
-        <IconButton
-          variant={historyOpen ? "glassy" : "ghost"}
-          size="sm"
-          onClick={onToggleHistory}
-          label="History"
-          icon={<ClockCounterClockwise size={13} weight="bold" />}
-          className={historyOpen ? "bg-fp-glass-active border-fp-border-hover text-fp-text" : ""}
-        />
-
-        <DropdownMenu
-          align="right"
-          trigger={<IconButton variant="ghost" size="sm" label="Export" icon={<Export size={12} weight="bold" />} />}
-        >
-          <DropdownItem
-            icon={<FileImage size={15} className="text-fp-purple" />}
-            label="Export SVG"
-            onClick={onExportSvg}
-          />
-          <DropdownItem
-            icon={<BracketsAngle size={15} className="text-fp-orange" />}
-            label="Export JSON"
-            onClick={onExportJson}
-          />
-        </DropdownMenu>
-      </div>
+        <GlassButtonGroupItem aria-label="History" aria-pressed={historyOpen} title="History" onClick={onToggleHistory}>
+          {lit(historyOpen, <ClockCounterClockwise size={17} />)}
+        </GlassButtonGroupItem>
+        <GlassDropdownMenu>
+          <GlassDropdownMenuTrigger asChild>
+            <GlassButtonGroupItem aria-label="Export" title="Export">
+              <Export size={17} />
+            </GlassButtonGroupItem>
+          </GlassDropdownMenuTrigger>
+          <GlassDropdownMenuContent align="end" className="z-[1300] max-w-[320px] overflow-hidden">
+            <DropdownItem icon={<FileImage size={15} />} label="Export SVG" onClick={onExportSvg} />
+            <DropdownItem icon={<BracketsAngle size={15} />} label="Export JSON" onClick={onExportJson} />
+          </GlassDropdownMenuContent>
+        </GlassDropdownMenu>
+      </GlassButtonGroup>
     </div>
   );
 }

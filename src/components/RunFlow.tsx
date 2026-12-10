@@ -3,6 +3,7 @@
  * that come first, the agent picker, and the card's run status in the drawer.
  * Each situation that can block or surprise a run has its own answer here.
  */
+import { GlassSurface } from "./ui/GlassPanel";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Play,
@@ -93,7 +94,7 @@ export function CommandRow({ command, onRun }: { command: string; onRun?: () => 
 }
 
 /** Opens a shell and runs a fixed command in it, visibly. */
-async function runInShell(command: string, projectId: string | null, openTerminal: () => void) {
+export async function runInShell(command: string, projectId: string | null, openTerminal: () => void) {
   const entry = await terminals.spawn({ tool: "shell", projectId });
   openTerminal();
   // Give the login shell a moment to print its prompt first.
@@ -180,16 +181,16 @@ function RunSheet({
 
   return (
     <div
-      className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/35 backdrop-blur-sm animate-modal-overlay"
+      className="fixed inset-0 z-[1100] flex items-center justify-center fp-scrim animate-modal-overlay"
       onClick={onCancel}
       role="presentation"
     >
-      <div
+      <GlassSurface
         role="dialog"
         aria-modal="true"
         aria-label={`Run ${card.title}`}
         onClick={(event) => event.stopPropagation()}
-        className="flex max-h-[calc(100vh-64px)] w-[460px] max-w-[calc(100vw-48px)] flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[rgba(30,31,34,0.97)] shadow-[0_24px_64px_rgba(0,0,0,0.45)] animate-modal-in"
+        className="flex max-h-[calc(100vh-64px)] w-[460px] max-w-[calc(100vw-48px)] flex-col overflow-hidden rounded-[22px] animate-modal-in"
       >
         <div className="flex items-start gap-3 border-b border-white/[0.06] px-5 pb-4 pt-5">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-fp-success/10 text-fp-success ring-1 ring-inset ring-fp-success/20">
@@ -383,7 +384,7 @@ function RunSheet({
             </Button>
           </div>
         </div>
-      </div>
+      </GlassSurface>
     </div>
   );
 }
@@ -624,7 +625,7 @@ export function useRunFlow(options: RunFlowOptions) {
 
 /* ---------------- Drawer section ---------------- */
 
-const STATUS_COPY: Record<RunStatus, { label: string; dot: string }> = {
+export const STATUS_COPY: Record<RunStatus, { label: string; dot: string }> = {
   pending: { label: "Not started", dot: "bg-white/25" },
   running: { label: "Running", dot: "bg-[#60a5fa] animate-pulse" },
   done: { label: "Done", dot: "bg-fp-success" },
@@ -633,7 +634,7 @@ const STATUS_COPY: Record<RunStatus, { label: string; dot: string }> = {
   needs_review: { label: "Needs review", dot: "bg-[#f7c95c]" },
 };
 
-function relativeTime(ms?: number | null) {
+export function relativeTime(ms?: number | null) {
   if (!ms) return "";
   const seconds = Math.round((Date.now() - ms) / 1000);
   if (seconds < 60) return "just now";
@@ -716,4 +717,111 @@ export function RunSection({
       )}
     </div>
   );
+}
+
+/* ---------------- Run the whole plan ---------------- */
+
+export interface PlanRunState {
+  planId: string;
+  tool: CliTool;
+  /** Cards this run started, in order. */
+  started: string[];
+}
+
+const SETTLED: RunStatus[] = ["done", "skipped"];
+
+/** Cards whose dependencies are all done or skipped and that have not run yet. */
+export function readyCards(cards: Card[]): Card[] {
+  const byId = new Map(cards.map((card) => [card.id, card]));
+  return cards.filter((card) => {
+    const status = card.run?.status ?? "pending";
+    if (status !== "pending") return false;
+    return card.dependencies.every((id) => {
+      const dependency = byId.get(id);
+      return !dependency || SETTLED.includes(dependency.run?.status ?? "pending");
+    });
+  });
+}
+
+/**
+ * Runs a plan card after card, in dependency order: each ready card gets its
+ * own agent session once the one before it is done. It pauses when a card
+ * fails or needs review, and stops when nothing is left to run.
+ */
+export function usePlanRun(options: {
+  plans: Plan[];
+  notify: (title: string, detail: string, error?: boolean) => void;
+  openTerminal: () => void;
+  refresh: () => void;
+}) {
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+  const [state, setState] = useState<PlanRunState | null>(null);
+  const spawning = useRef<string | null>(null);
+  const [tick, setTick] = useState(0);
+
+  const stop = useCallback((reason?: { title: string; detail: string; error?: boolean }) => {
+    setState(null);
+    spawning.current = null;
+    if (reason) optionsRef.current.notify(reason.title, reason.detail, reason.error);
+  }, []);
+
+  const start = useCallback((planId: string, tool: CliTool) => {
+    localStorage.setItem(LAST_TOOL_KEY, tool);
+    setState({ planId, tool, started: [] });
+  }, []);
+
+  useEffect(() => {
+    if (!state || spawning.current) return;
+    const plan = options.plans.find((candidate) => candidate.id === state.planId);
+    if (!plan) {
+      stop();
+      return;
+    }
+    const cards = plan.steps;
+    if (cards.some((card) => card.run?.status === "running")) return;
+    const stuck = cards.find((card) => card.run?.status === "failed" || card.run?.status === "needs_review");
+    if (stuck) {
+      stop({
+        title: "Plan run paused",
+        detail: `“${stuck.title}” ${stuck.run?.status === "failed" ? "failed" : "needs your review"}. Fix it, then run the plan again.`,
+        error: true,
+      });
+      return;
+    }
+    const next = readyCards(cards)[0];
+    if (!next) {
+      const left = cards.filter((card) => !SETTLED.includes(card.run?.status ?? "pending")).length;
+      stop(
+        left === 0
+          ? { title: "Plan finished", detail: `All ${cards.length} cards are done.` }
+          : { title: "Plan run stopped", detail: `${left} cards are waiting on dependencies that can't run.`, error: true },
+      );
+      return;
+    }
+    spawning.current = next.id;
+    terminals
+      .spawn({ tool: state.tool, planId: plan.id, cardId: next.id })
+      .then(() => {
+        setState((current) => (current ? { ...current, started: [...current.started, next.id] } : current));
+        optionsRef.current.openTerminal();
+        optionsRef.current.refresh();
+      })
+      .catch((error) => {
+        stop({ title: `Could not start “${next.title}”`, detail: error instanceof Error ? error.message : String(error), error: true });
+      })
+      .finally(() => {
+        // Let the card's running status arrive before looking for the next one.
+        setTimeout(() => {
+          if (spawning.current === next.id) spawning.current = null;
+          optionsRef.current.refresh();
+          setTick((value) => value + 1);
+        }, 1500);
+      });
+  }, [options.plans, state, stop, tick]);
+
+  const plan = state ? options.plans.find((candidate) => candidate.id === state.planId) : undefined;
+  const total = plan?.steps.length ?? 0;
+  const settled = plan?.steps.filter((card) => SETTLED.includes(card.run?.status ?? "pending")).length ?? 0;
+  return { state, start, stop: () => stop(), progress: { settled, total } };
 }

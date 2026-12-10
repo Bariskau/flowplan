@@ -8,21 +8,24 @@ import {
   Copy,
   Check,
   FolderOpen,
-  CaretDown,
   Sparkle,
   Cube,
   Planet,
+  ArrowsOutSimple,
+  ArrowsInSimple,
+  CardsThree,
+  CaretRight,
 } from "@phosphor-icons/react";
 import "@xterm/xterm/css/xterm.css";
 import { terminals, type TerminalEntry } from "../lib/terminals";
 import * as api from "../lib/api";
-import type { Project, SessionTool } from "../types";
-import IconButton from "./ui/IconButton";
+import { TC } from "../lib/theme";
+import type { Card, Project, SessionTool } from "../types";
+import { STATUS_COPY, relativeTime } from "./RunFlow";
 import DropdownMenu, { DropdownItem } from "./ui/DropdownMenu";
 import ConfirmDialog from "./ui/ConfirmDialog";
 
-const HEIGHT_KEY = "flowplan.terminal.height";
-const MIN_HEIGHT = 160;
+const MIN_WIDTH = 380;
 
 export function toolIcon(tool: SessionTool, size = 13) {
   switch (tool) {
@@ -64,24 +67,28 @@ function StatusDot({ entry }: { entry: TerminalEntry }) {
 interface TerminalPanelProps {
   open: boolean;
   onClose: () => void;
+  width: number;
+  onResize: (width: number) => void;
   /** Project for new sessions started from the + menu. */
   project: Project | null;
-  leftOffset: string;
-  rightOffset: string;
+  /** The card a session runs, when it runs one. */
+  findCard: (planId: string, cardId: string) => Card | undefined;
   onShowCard: (planId: string, cardId: string) => void;
   onError: (title: string, detail: string) => void;
 }
 
-export default function TerminalPanel({ open, onClose, project, leftOffset, rightOffset, onShowCard, onError }: TerminalPanelProps) {
+/**
+ * The agent panel, floating on the right: which run this is and how it is
+ * going on top (with Stop), and the agent's own conversation below it.
+ */
+export default function TerminalPanel({ open, onClose, width, onResize, project, findCard, onShowCard, onError }: TerminalPanelProps) {
   const { list, activeId } = useTerminals();
   const active = list.find((entry) => entry.info.id === activeId) ?? list[list.length - 1] ?? null;
   const hostRef = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState(() => {
-    const saved = Number(localStorage.getItem(HEIGHT_KEY));
-    return Number.isFinite(saved) && saved >= MIN_HEIGHT ? saved : 300;
-  });
   const [confirmStop, setConfirmStop] = useState<TerminalEntry | null>(null);
   const [copied, setCopied] = useState(false);
+  const [maximized, setMaximized] = useState(false);
+  const [resizing, setResizing] = useState(false);
 
   // Show the active session's own DOM node in the host.
   useLayoutEffect(() => {
@@ -125,24 +132,23 @@ export default function TerminalPanel({ open, onClose, project, leftOffset, righ
   const startResize = useCallback(
     (event: React.PointerEvent) => {
       event.preventDefault();
-      const startY = event.clientY;
-      const startHeight = height;
-      const max = Math.max(MIN_HEIGHT, window.innerHeight - 140);
+      const startX = event.clientX;
+      const startWidth = width;
+      const max = Math.max(MIN_WIDTH, window.innerWidth - 120);
+      setMaximized(false);
+      setResizing(true);
       const onMove = (move: PointerEvent) => {
-        setHeight(Math.min(max, Math.max(MIN_HEIGHT, startHeight + (startY - move.clientY))));
+        onResize(Math.round(Math.min(max, Math.max(MIN_WIDTH, startWidth + (startX - move.clientX)))));
       };
       const onUp = () => {
+        setResizing(false);
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
-        setHeight((value) => {
-          localStorage.setItem(HEIGHT_KEY, String(value));
-          return value;
-        });
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
     },
-    [height],
+    [width, onResize],
   );
 
   const startSession = async (tool: SessionTool) => {
@@ -179,50 +185,72 @@ export default function TerminalPanel({ open, onClose, project, leftOffset, righ
 
   if (!open) return null;
 
+  const card = active?.info.planId && active.info.cardId ? findCard(active.info.planId, active.info.cardId) : undefined;
+  const processRunning = active?.info.exitCode == null;
+  // The card's own status when the session runs one, else the process's.
+  const runStatus = card?.run?.status ?? (active ? (processRunning ? "running" : active.info.exitCode === 0 ? "done" : "failed") : "pending");
+  const statusCopy = STATUS_COPY[runStatus];
+  const typeColor = card ? TC[card.type] ?? null : null;
+
+  const iconBtn = (label: string, icon: React.ReactNode, onClick: () => void, pressed?: boolean) => (
+    <button type="button" className="fp-icon-btn" aria-label={label} title={label} aria-pressed={pressed} onClick={onClick}>
+      {icon}
+    </button>
+  );
+
   return (
-    <div
-      className="fixed z-40 flex flex-col overflow-hidden rounded-2xl border border-white/8 bg-[rgba(20,21,24,0.94)] backdrop-blur-[28px] shadow-[0_-12px_40px_rgba(0,0,0,0.35)] animate-terminal-in"
-      style={{ left: leftOffset, right: rightOffset, bottom: "var(--spacing-fp-gap)", height }}
-      aria-label="Terminal"
+    <section
+      aria-label="Agent"
+      className={`fp-dock-right ${resizing ? "select-none" : ""}`}
+      style={{ width: maximized ? "min(100%, calc(100vw - 120px))" : width, maxWidth: "calc(100vw - 120px)", transition: resizing ? "none" : "width 0.3s cubic-bezier(0.32,0.72,0,1)" }}
     >
-      {/* Resize handle */}
+      {/* Resize from the left edge */}
       <div
         onPointerDown={startResize}
-        className="absolute inset-x-0 top-0 z-10 h-1.5 cursor-ns-resize"
+        onDoubleClick={() => setMaximized((value) => !value)}
+        className="group/resize absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize"
         role="separator"
-        aria-orientation="horizontal"
-        aria-label="Resize terminal"
-      />
+        aria-orientation="vertical"
+        aria-label="Resize agent panel"
+      >
+        <div className="h-full w-[2px] bg-transparent transition-colors group-hover/resize:bg-[#3291ff]/60" />
+      </div>
 
-      {/* Tabs */}
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-white/[0.06] pl-2 pr-1.5">
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+      {/* Sessions */}
+      <div className="flex h-[52px] shrink-0 items-center gap-1.5 pl-3 pr-2" data-tauri-drag-region="deep">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]" role="tablist">
           {list.map((entry) => {
             const selected = entry === active;
             return (
               <div
                 key={entry.info.id}
+                role="tab"
+                aria-selected={selected}
+                tabIndex={0}
                 onClick={() => terminals.setActive(entry.info.id)}
-                className={`group/tab flex h-7 max-w-[220px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg pl-2 pr-1 text-[11.5px] transition-colors ${
-                  selected ? "bg-white/[0.08] text-white/90" : "text-white/50 hover:bg-white/[0.04] hover:text-white/75"
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") terminals.setActive(entry.info.id);
+                }}
+                className={`group/tab relative flex h-8 max-w-[220px] shrink-0 items-center gap-2 rounded-full pl-3 pr-1 text-[12px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[#3291ff]/70 ${
+                  selected ? "bg-white/[0.14] text-white" : "text-white/55 hover:bg-white/[0.07] hover:text-white/85"
                 }`}
                 title={`${TOOL_LABEL[entry.info.tool]} · ${entry.info.cwd}`}
               >
-                {toolIcon(entry.info.tool, 12)}
-                <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{entry.info.title}</span>
+                {toolIcon(entry.info.tool, 13)}
+                <span className="min-w-0 truncate font-medium">{entry.info.title}</span>
                 {entry.unread && !selected ? (
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-fp-info" title="New output" />
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#60a5fa]" title="New output" />
                 ) : (
                   <StatusDot entry={entry} />
                 )}
                 <button
                   type="button"
-                  aria-label="Close tab"
+                  aria-label="Close session"
                   onClick={(event) => {
                     event.stopPropagation();
                     void closeTab(entry);
                   }}
-                  className="ml-0.5 flex h-5 w-5 items-center justify-center rounded-md border-none bg-transparent text-white/35 opacity-0 transition-opacity hover:bg-white/10 hover:text-white/80 group-hover/tab:opacity-100"
+                  className="grid h-6 w-6 place-items-center rounded-full border-none bg-transparent text-white/45 opacity-0 transition-opacity hover:bg-white/10 hover:text-white group-hover/tab:opacity-100 focus-visible:opacity-100"
                 >
                   <X size={10} weight="bold" />
                 </button>
@@ -231,85 +259,101 @@ export default function TerminalPanel({ open, onClose, project, leftOffset, righ
           })}
           <DropdownMenu
             trigger={
-              <button
-                type="button"
-                className="flex h-7 shrink-0 items-center gap-1 rounded-lg border-none bg-transparent px-2 text-[11.5px] text-white/45 hover:bg-white/[0.05] hover:text-white/80"
-                aria-label="New terminal"
-              >
-                <Plus size={12} weight="bold" />
-                {list.length === 0 && <span>New</span>}
-                <CaretDown size={9} />
+              <button type="button" className="fp-icon-btn !w-auto gap-1 px-2.5 text-[12px] font-medium" aria-label="New session" title="New session">
+                <Plus size={14} weight="bold" />
+                {list.length === 0 && <span>New session</span>}
               </button>
             }
           >
+            <DropdownItem onClick={() => void startSession("claude")} icon={toolIcon("claude", 14)} label="Claude Code" />
+            <DropdownItem onClick={() => void startSession("codex")} icon={toolIcon("codex", 14)} label="Codex" />
+            <DropdownItem onClick={() => void startSession("agy")} icon={toolIcon("agy", 14)} label="Antigravity" />
             <DropdownItem
               onClick={() => void startSession("shell")}
               icon={toolIcon("shell", 14)}
               label="Shell"
               description={project?.path ?? "No project folder"}
             />
-            <DropdownItem onClick={() => void startSession("claude")} icon={toolIcon("claude", 14)} label="Claude Code" />
-            <DropdownItem onClick={() => void startSession("codex")} icon={toolIcon("codex", 14)} label="Codex" />
-            <DropdownItem onClick={() => void startSession("agy")} icon={toolIcon("agy", 14)} label="Antigravity" />
           </DropdownMenu>
         </div>
-        <IconButton variant="ghost" size="sm" icon={<X size={12} />} label="Hide terminal (sessions keep running)" onClick={onClose} />
+        {iconBtn(
+          maximized ? "Restore size" : "Expand",
+          maximized ? <ArrowsInSimple size={15} /> : <ArrowsOutSimple size={15} />,
+          () => setMaximized((value) => !value),
+          maximized,
+        )}
+        {iconBtn("Hide (⌘J) — sessions keep running", <X size={15} />, onClose)}
       </div>
 
-      {/* Session bar */}
+      {/* Run: what this session is doing, and Stop */}
       {active && (
-        <div className="flex h-8 shrink-0 items-center gap-2 border-b border-white/[0.04] px-3 text-[11px] text-white/45">
-          <button
-            type="button"
-            onClick={() => api.revealPath(active.info.cwd).catch((error) => onError("Could not open folder", String(error)))}
-            className="flex min-w-0 items-center gap-1.5 rounded-md border-none bg-transparent px-1 py-0.5 font-mono text-white/45 hover:bg-white/[0.05] hover:text-white/80"
-            title="Reveal in Finder"
-          >
-            <FolderOpen size={12} className="shrink-0" />
-            <span className="overflow-hidden text-ellipsis whitespace-nowrap [direction:rtl] text-left">{active.info.cwd}</span>
-          </button>
-          {active.info.cardId && active.info.planId && (
+        <div className="mx-3 mb-2 shrink-0 rounded-[18px] bg-white/[0.06] p-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]">
+          <div className="flex items-center gap-3">
+            <div
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-[11px]"
+              style={{ background: typeColor ? `${typeColor.c}26` : "rgba(255,255,255,0.08)" }}
+            >
+              {toolIcon(active.info.tool, 17)}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="truncate text-[13px] font-semibold text-white">{card?.title ?? active.info.title}</span>
+              </div>
+              <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] text-white/50">
+                <span className={`h-[7px] w-[7px] shrink-0 rounded-full ${statusCopy.dot}`} />
+                <span className="shrink-0 font-medium text-white/75">{card ? statusCopy.label : processRunning ? "Running" : `Exited (${active.info.exitCode})`}</span>
+                <span className="shrink-0">· {TOOL_LABEL[active.info.tool]}</span>
+                {card?.run?.startedAt && <span className="shrink-0">· {relativeTime(card.run.finishedAt ?? card.run.startedAt)}</span>}
+              </div>
+            </div>
+            {processRunning ? (
+              <button
+                type="button"
+                onClick={() => setConfirmStop(active)}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border-none bg-[#ff453a]/90 px-3.5 text-[12px] font-semibold text-white transition-[background,transform] hover:bg-[#ff453a] active:scale-[0.97]"
+              >
+                <Stop size={11} weight="fill" />
+                Stop
+              </button>
+            ) : (
+              <span className="shrink-0 rounded-full bg-white/[0.08] px-2.5 py-1 text-[11px] font-medium text-white/55">Finished</span>
+            )}
+          </div>
+          {card?.run?.summary && <p className="mt-2.5 line-clamp-3 text-[12px] leading-relaxed text-white/65">{card.run.summary}</p>}
+          <div className="mt-2.5 flex items-center gap-1 border-t border-white/[0.06] pt-2">
             <button
               type="button"
-              onClick={() => onShowCard(active.info.planId!, active.info.cardId!)}
-              className="shrink-0 rounded-md border-none bg-white/[0.04] px-2 py-0.5 text-[11px] text-white/60 hover:bg-white/[0.08] hover:text-white/90"
+              onClick={() => api.revealPath(active.info.cwd).catch((error) => onError("Could not open folder", String(error)))}
+              className="inline-flex min-w-0 flex-1 items-center gap-1.5 rounded-full border-none bg-transparent px-1.5 py-1 text-left font-mono text-[11px] text-white/45 transition-colors hover:text-white/80"
+              title={`Reveal ${active.info.cwd} in Finder`}
             >
-              Show card
+              <FolderOpen size={13} className="shrink-0" />
+              <span className="truncate [direction:rtl]">{active.info.cwd}</span>
             </button>
-          )}
-          <div className="ml-auto flex shrink-0 items-center gap-0.5">
-            <IconButton
-              variant="ghost"
-              size="sm"
-              label={copied ? "Copied" : "Copy output"}
-              icon={copied ? <Check size={12} className="text-fp-accent" /> : <Copy size={12} />}
-              onClick={() => void copyOutput()}
-            />
-            <IconButton variant="ghost" size="sm" label="Clear screen" icon={<Broom size={12} />} onClick={() => active.term.clear()} />
-            {active.info.exitCode == null && (
-              <IconButton
-                variant="ghost"
-                size="sm"
-                label="Stop process"
-                icon={<Stop size={12} weight="fill" className="text-fp-danger" />}
-                onClick={() => setConfirmStop(active)}
-              />
-            )}
+            {card &&
+              iconBtn("Show card", <CardsThree size={15} />, () => onShowCard(active.info.planId!, active.info.cardId!))}
+            {iconBtn(copied ? "Copied" : "Copy conversation", copied ? <Check size={15} className="text-fp-accent" /> : <Copy size={15} />, () => void copyOutput())}
+            {iconBtn("Clear screen", <Broom size={15} />, () => active.term.clear())}
           </div>
         </div>
       )}
 
-      {/* Screen */}
-      <div className="relative min-h-0 flex-1">
-        <div ref={hostRef} className="absolute inset-0" />
+      {/* Chat: the agent's own session */}
+      <div className="relative mx-2 mb-2 min-h-0 flex-1 overflow-hidden rounded-[18px] bg-black/30 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]">
+        <div ref={hostRef} className="absolute inset-0 px-3 pb-2 pt-2.5" />
         {!active && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center">
-            <TerminalWindow size={22} className="text-white/20" />
-            <div className="text-[12px] text-white/45">No terminals yet</div>
-            <div className="max-w-[340px] text-[11.5px] leading-relaxed text-white/30">
-              Run a card to start an agent with the card's brief, or open a shell
-              {project ? ` in ${project.name}` : ""} from the + menu.
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
+            <div className="grid h-11 w-11 place-items-center rounded-[14px] bg-white/[0.07]">
+              <TerminalWindow size={20} className="text-white/55" />
             </div>
+            <div className="mt-1 text-[13px] font-semibold text-white/85">No agent running</div>
+            <div className="max-w-[300px] text-[12px] leading-relaxed text-white/45">
+              Press Run on a card to start an agent with its brief, or start a session
+              {project ? ` in ${project.name}` : ""} with +.
+            </div>
+            <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-white/30">
+              <CaretRight size={10} /> ⌘J shows and hides this panel
+            </span>
           </div>
         )}
       </div>
@@ -332,10 +376,10 @@ export default function TerminalPanel({ open, onClose, project, leftOffset, righ
           ]}
         >
           {confirmStop.info.cardId
-            ? "The agent stops where it is and the card goes back to not started. Changes it already made to files stay; the terminal output is kept until you close the tab."
-            : "The process is stopped. Its output stays until you close the tab."}
+            ? "The agent stops where it is and the card goes back to not started. Changes it already made to files stay; the conversation is kept until you close the session."
+            : "The process is stopped. Its output stays until you close the session."}
         </ConfirmDialog>
       )}
-    </div>
+    </section>
   );
 }

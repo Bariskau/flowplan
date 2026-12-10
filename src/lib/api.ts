@@ -7,6 +7,10 @@ import type {
   Project,
   ProjectHealth,
   CliInfo,
+  ModelOption,
+  ProviderSettings,
+  McpSettings,
+  McpConnectionInfo,
   RunPreflight,
   RunStatus,
   SessionTool,
@@ -388,6 +392,36 @@ export function isDesktop() {
 export async function detectCliTools(): Promise<CliInfo[]> {
   if (!isTauriRuntime()) return [];
   return invoke<CliInfo[]>("detect_cli_tools");
+}
+
+export async function getMcpSettings(): Promise<McpSettings> {
+  if (!isTauriRuntime()) return { newFolderPolicy: "create", defaultProjectId: null };
+  return invoke<McpSettings>("get_mcp_settings");
+}
+
+export async function setMcpSettings(settings: McpSettings): Promise<McpSettings> {
+  if (!isTauriRuntime()) requireDesktop("MCP settings");
+  return invoke<McpSettings>("set_mcp_settings", { settings });
+}
+
+export async function mcpConnectionInfo(): Promise<McpConnectionInfo | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<McpConnectionInfo>("mcp_connection_info");
+}
+
+export async function getProviderSettings(): Promise<Record<string, ProviderSettings>> {
+  if (!isTauriRuntime()) return {};
+  return invoke<Record<string, ProviderSettings>>("get_provider_settings");
+}
+
+export async function setProviderSettings(tool: CliTool, settings: ProviderSettings): Promise<ProviderSettings> {
+  if (!isTauriRuntime()) requireDesktop("Agent settings");
+  return invoke<ProviderSettings>("set_provider_settings", { tool, settings });
+}
+
+export async function listCliModels(tool: CliTool): Promise<ModelOption[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<ModelOption[]>("list_cli_models", { tool });
 }
 
 export async function preflightRun(planId: string, cardId: string): Promise<RunPreflight> {

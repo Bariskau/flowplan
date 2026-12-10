@@ -1,4 +1,5 @@
 import React, { useMemo, useCallback, useRef, useEffect, useState } from "react";
+import { GlassSurface } from "./ui/GlassPanel";
 import {
   ReactFlow,
   Background,
@@ -23,45 +24,18 @@ import {
   Copy,
   X,
 } from "@phosphor-icons/react";
+import { GlassButtonGroup, GlassButtonGroupItem } from "./liquid-glass";
 import { toPng } from "html-to-image";
 import type { Card, FileChange } from "../types";
 import { formatCardRef } from "../lib/refs";
 import CardNode, { type CardNodeData } from "./CardNode";
 
-/* ---- Zoom button ---- */
-function ZoomBtn({
-  icon,
-  label,
-  onClick,
-  disabled = false,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      title={label}
-      aria-label={label}
-      disabled={disabled}
-      className={`w-7 h-7 flex items-center justify-center rounded-full bg-transparent border-none transition-all duration-150 ${
-        disabled
-          ? "text-white/18 cursor-default"
-          : "text-white/50 cursor-pointer hover:bg-white/8 hover:text-white/90 active:bg-white/12 active:scale-95"
-      }`}
-    >
-      {icon}
-    </button>
-  );
-}
 
 /* ---- Bright dots overlay: second Background layer, same viewport math as base ---- */
 const BG_GAP = 18;
 const BG_BRIGHT_SIZE = 1.05;
 
-function BrightDotsOverlay({ containerRef }: { containerRef: React.RefObject<HTMLDivElement> }) {
+function BrightDotsOverlay({ containerRef }: { containerRef: React.RefObject<HTMLDivElement | null> }) {
   const [mask, setMask] = useState<{ x: number; y: number; visible: boolean }>({
     x: -500,
     y: -500,
@@ -360,7 +334,13 @@ function FlowCanvasInner({
   projectNames,
   onRunCard,
 }: FlowCanvasProps) {
-  const { fitView, zoomIn, zoomOut, getNodes, getViewport } = useReactFlow();
+  const { fitView: rawFitView, zoomIn, zoomOut, getNodes, getViewport } = useReactFlow();
+  // The toolbar floats over the top of the canvas: keep cards clear of it.
+  const fitView = useCallback(
+    (options?: { duration?: number }) =>
+      rawFitView({ duration: options?.duration, padding: { top: "84px", bottom: "64px", left: "48px", right: "48px" } }),
+    [rawFitView],
+  );
   const hasFitView = useRef(false);
   const flowRef = useRef<HTMLDivElement>(null);
   const [ctxMenu, setCtxMenu] = useState<{
@@ -466,7 +446,7 @@ function FlowCanvasInner({
   useEffect(() => {
     if (!hasFitView.current && cards.length > 0) {
       hasFitView.current = true;
-      const t = setTimeout(() => fitView({ padding: 0.3, duration: 300 }), 50);
+      const t = setTimeout(() => fitView({ duration: 300 }), 50);
       return () => clearTimeout(t);
     }
   }, [planId, cards.length, fitView]);
@@ -671,8 +651,6 @@ function FlowCanvasInner({
         onSelectionChange={handleSelectionChange}
         onNodeContextMenu={handleNodeContextMenu}
         colorMode="dark"
-        fitView
-        fitViewOptions={{ padding: 0.3 }}
         minZoom={0.12}
         connectionLineStyle={{
           stroke: "rgba(229, 231, 235, 0.92)",
@@ -691,8 +669,8 @@ function FlowCanvasInner({
 
       {/* Context menu */}
       {ctxMenu && !readOnly && (
-        <div
-          className="absolute z-[50] min-w-[140px] rounded-2xl animate-ctx-menu bg-[rgba(32,33,36,0.85)] backdrop-blur-[40px] border border-white/10 p-1.5"
+        <GlassSurface
+          className=" absolute z-[50] min-w-[148px] rounded-[14px] animate-ctx-menu p-1.5"
           style={{ top: ctxMenu.top, left: ctxMenu.left, right: ctxMenu.right, bottom: ctxMenu.bottom }}
         >
           <button
@@ -717,39 +695,36 @@ function FlowCanvasInner({
             <Trash size={14} />
             <span>Delete</span>
           </button>
-        </div>
+        </GlassSurface>
       )}
 
       {/* Custom zoom controls */}
       {readOnlyLabel && (
         <div className="absolute top-[14px] right-[14px] flex items-center gap-2 animate-zoom-in">
-          <div className="px-2.5 h-8 rounded-full border border-white/8 bg-[rgba(32,33,36,0.72)] backdrop-blur-[20px] inline-flex items-center text-[11px] font-medium text-white/65">
+          <GlassSurface className=" px-3 h-8 rounded-full inline-flex items-center text-[11px] font-medium text-white/70">
             {readOnlyLabel}
-          </div>
+          </GlassSurface>
         </div>
       )}
 
-      <div
-        className="absolute flex items-center gap-0.5 p-1 rounded-full border border-white/8 bg-[rgba(32,33,36,0.72)] backdrop-blur-[20px] animate-zoom-in"
-        style={{ bottom: 14, left: "calc(var(--spacing-fp-sidebar) + var(--spacing-fp-gap) * 2 + 14px)" }}
-      >
-        <ZoomBtn
-          icon={<Minus size={14} weight="regular" />}
-          label="Zoom out"
-          onClick={() => zoomOut({ duration: 200 })}
-        />
-        <ZoomBtn
-          icon={<ArrowsOutCardinal size={14} weight="regular" />}
-          label="Fit view"
-          onClick={() => fitView({ padding: 0.3, duration: 300 })}
-        />
-        <ZoomBtn icon={<Plus size={14} weight="regular" />} label="Zoom in" onClick={() => zoomIn({ duration: 200 })} />
+      <div className="absolute bottom-3.5 left-3.5 z-[5] animate-zoom-in">
+        <GlassButtonGroup aria-label="Zoom" size="sm" material="clear">
+          <GlassButtonGroupItem aria-label="Zoom out" title="Zoom out" onClick={() => zoomOut({ duration: 200 })}>
+            <Minus size={14} />
+          </GlassButtonGroupItem>
+          <GlassButtonGroupItem aria-label="Fit view" title="Fit view" onClick={() => fitView({ duration: 300 })}>
+            <ArrowsOutCardinal size={14} />
+          </GlassButtonGroupItem>
+          <GlassButtonGroupItem aria-label="Zoom in" title="Zoom in" onClick={() => zoomIn({ duration: 200 })}>
+            <Plus size={14} />
+          </GlassButtonGroupItem>
+        </GlassButtonGroup>
       </div>
 
       {/* Multi-select action bar */}
       {!readOnly && selectedNodeIds.length > 0 && (
-        <div
-          className="absolute flex items-center gap-2 py-1.5 pl-3 pr-1.5 rounded-full border border-white/8 bg-[rgba(32,33,36,0.72)] backdrop-blur-[20px]  animate-slide-up"
+        <GlassSurface
+          className=" absolute flex items-center gap-2 py-1.5 pl-3 pr-1.5 rounded-full animate-slide-up"
           style={{ bottom: 14, right: 14 }}
         >
           <span className="text-[12px] text-white/60 font-medium">
@@ -769,7 +744,7 @@ function FlowCanvasInner({
           >
             <X size={13} weight="bold" />
           </button>
-        </div>
+        </GlassSurface>
       )}
     </div>
   );

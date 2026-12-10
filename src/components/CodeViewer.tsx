@@ -1,4 +1,5 @@
 import { useEffect, useCallback, useState, useMemo, useRef } from "react";
+import { GlassSurface } from "./ui/GlassPanel";
 import { X, Copy, Check, FileCode, FloppyDisk, Warning, ChatCircleText, ArrowRight } from "@phosphor-icons/react";
 import type { FileChange, ResolvedChange } from "../types";
 import { highlight } from "../lib/highlight";
@@ -114,7 +115,7 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
   const [loading, setLoading] = useState(!!planId && !!cardId);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
+  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const dirty = content !== baseline;
 
@@ -214,11 +215,11 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/30 backdrop-blur-sm animate-modal-overlay"
+      className="fixed inset-0 z-[1000] flex items-center justify-center fp-scrim animate-modal-overlay"
     >
-      <div
+      <GlassSurface
         onClick={(event) => event.stopPropagation()}
-        className="relative flex h-[76vh] max-h-[860px] min-h-[360px] w-[88%] max-w-[940px] flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[rgba(30,31,34,0.97)] shadow-[0_24px_64px_rgba(0,0,0,0.45)] animate-modal-in"
+        className="relative flex h-[76vh] max-h-[860px] min-h-[360px] w-[88%] max-w-[940px] flex-col overflow-hidden rounded-[22px] animate-modal-in"
         role="dialog"
         aria-label={`Change to ${path}`}
       >
@@ -396,7 +397,7 @@ function CodeViewer({ path, change, planId, cardId, onClose, onSave, onAskForCod
             </div>
           )}
         </div>
-      </div>
+      </GlassSurface>
     </div>
   );
 }

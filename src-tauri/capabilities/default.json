@@ -1,8 +1,13 @@
 {
   "identifier": "default",
   "description": "Default capabilities for Plan Visual Planner",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
-    "core:default"
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-toggle-maximize"
   ]
 }

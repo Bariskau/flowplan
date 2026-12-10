@@ -324,7 +324,7 @@ pub enum FeedbackType {
     Issue,
 }
 
-fn state_dir() -> PathBuf {
+pub(crate) fn state_dir() -> PathBuf {
     // FLOWPLAN_STATE_DIR lets tests (and power users) keep state elsewhere.
     if let Some(dir) = std::env::var_os("FLOWPLAN_STATE_DIR") {
         return PathBuf::from(dir);

@@ -42,9 +42,15 @@ import CollabCursorLayer from "./components/CollabCursorLayer";
 import Button from "./components/ui/Button";
 import ConfirmDialog from "./components/ui/ConfirmDialog";
 import TerminalPanel from "./components/TerminalPanel";
-import { RunSection, useRunFlow } from "./components/RunFlow";
+import { OVERLAY_TITLEBAR } from "./lib/platform";
+import { GlassSurface } from "./components/ui/GlassPanel";
+import { GlassButton } from "./components/liquid-glass/glass-button";
+import { SidebarSimple } from "@phosphor-icons/react";
+import { RunSection, usePlanRun, useRunFlow } from "./components/RunFlow";
 import { terminals } from "./lib/terminals";
 
+const SIDEBAR_MIN = 210;
+const SIDEBAR_MAX = 380;
 const EMPTY_STEPS: Card[] = [];
 const EMPTY_PLAN_POSITIONS: Record<string, { x: number; y: number }> = {};
 const EMPTY_FEEDBACK_COUNTS: Record<string, number> = {};
@@ -345,6 +351,49 @@ export default function App() {
   const [codeViewer, setCodeViewer] = useState<{ path: string; change: FileChange; cardId: string } | null>(null);
   const [histOpen, setHistOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("flowplan.sidebar.collapsed") === "1");
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const saved = Number(localStorage.getItem("flowplan.sidebar.width"));
+    return Number.isFinite(saved) && saved >= SIDEBAR_MIN && saved <= SIDEBAR_MAX ? saved : 260;
+  });
+  const [sidebarResizing, setSidebarResizing] = useState(false);
+  const [agentWidth, setAgentWidthState] = useState(() => {
+    const saved = Number(localStorage.getItem("flowplan.agent.width"));
+    return Number.isFinite(saved) && saved >= 380 ? saved : 560;
+  });
+  const setAgentWidth = useCallback((width: number) => {
+    setAgentWidthState(width);
+    localStorage.setItem("flowplan.agent.width", String(width));
+  }, []);
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((collapsed) => {
+      localStorage.setItem("flowplan.sidebar.collapsed", collapsed ? "0" : "1");
+      return !collapsed;
+    });
+  }, []);
+  const startSidebarResize = useCallback(
+    (event: React.PointerEvent) => {
+      event.preventDefault();
+      const startX = event.clientX;
+      const startWidth = sidebarWidth;
+      setSidebarResizing(true);
+      const onMove = (move: PointerEvent) => {
+        setSidebarWidth(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, startWidth + move.clientX - startX)));
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        setSidebarResizing(false);
+        setSidebarWidth((width) => {
+          localStorage.setItem("flowplan.sidebar.width", String(width));
+          return width;
+        });
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [sidebarWidth],
+  );
   const [quitPrompt, setQuitPrompt] = useState<number | null>(null);
   const pollNowRef = useRef<() => void>(() => {});
   const [history, setHistory] = useState<HistoryEntry[]>([]);
@@ -362,7 +411,7 @@ export default function App() {
   const [rejoinPrompt, setRejoinPrompt] = useState<{ draft: ConnectPlanDraft; fork: DisconnectedFork } | null>(null);
   const [canvasFrame, setCanvasFrame] = useState<CanvasFrame | null>(null);
   const [canvasViewport, setCanvasViewport] = useState<CanvasViewport | null>(null);
-  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
+  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const exportSvgRef = useRef<(() => Promise<Blob | null>) | null>(null);
   const [dialog, setDialog] = useState<{ title: string; message: string } | null>(null);
 
@@ -1701,6 +1750,12 @@ export default function App() {
     notify: (title, detail, error) => showToast(title, detail, error),
     refresh: () => pollNowRef.current(),
   });
+  const planRun = usePlanRun({
+    plans,
+    notify: (title, detail, error) => showToast(title, detail, error),
+    openTerminal: () => setTerminalOpen(true),
+    refresh: () => pollNowRef.current(),
+  });
   const handleRunCard = useCallback(
     (cardId: string) => {
       const planId = activePlanIdRef.current;
@@ -1718,18 +1773,24 @@ export default function App() {
     });
   }, []);
 
-  // ⌘J shows and hides the terminal.
+  // ⌘J shows and hides the terminal, ⌘B the sidebar.
   useEffect(() => {
-    if (!api.isDesktop()) return;
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "j") {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "j" && api.isDesktop()) {
         event.preventDefault();
         setTerminalOpen((open) => !open);
+      } else if (key === "b") {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest("input, textarea, [contenteditable='true'], .xterm")) return;
+        event.preventDefault();
+        toggleSidebar();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [toggleSidebar]);
 
   // Quitting with agents still running asks first.
   useEffect(() => {
@@ -2341,11 +2402,6 @@ export default function App() {
     !canvasReadOnly && !undoRedoBusy && redoStack.length > 0 && !isUndoActionSafe(redoStack[redoStack.length - 1])
       ? "Remote changes invalidated your undo stack"
       : undefined;
-  const presenceRightOffset = histOpen
-    ? "calc(var(--spacing-fp-history) + var(--spacing-fp-gap) * 2)"
-    : selectedCard
-      ? "calc(var(--spacing-fp-drawer) + var(--spacing-fp-gap) * 2)"
-      : "var(--spacing-fp-gap)";
   const presenceStatusLabel = collabSessionForPlan
     ? collabSessionForPlan.status === "hosting"
       ? "Hosting"
@@ -2353,8 +2409,59 @@ export default function App() {
     : "Local";
 
   return (
-    <div className="w-full h-screen bg-fp-bg font-sans text-fp-text overflow-hidden relative">
-      <div className="absolute inset-0 z-[1]">
+    <div className={`fp-shell font-sans text-fp-text ${sidebarResizing ? "cursor-col-resize select-none" : ""}`}>
+      <aside
+        className="fp-sidebar"
+        style={{ width: sidebarCollapsed ? 0 : sidebarWidth, transition: sidebarResizing ? "none" : undefined }}
+        aria-hidden={sidebarCollapsed}
+        inert={sidebarCollapsed}
+      >
+        <div className="fp-sidebar-inner" style={{ width: sidebarWidth }}>
+        <Sidebar
+          plans={plans}
+          projects={projects}
+          projectHealth={projectHealth}
+          activeId={activePlanId}
+          onSelect={setActivePlanId}
+          onOpenProject={handleOpenProject}
+          onRenameProject={handleRenameProject}
+          onRelinkProject={handleRelinkProject}
+          onRemoveProject={handleRemoveProject}
+          onRevealProject={handleRevealProject}
+          onDelete={handleDeletePlan}
+          onTogglePin={handleTogglePin}
+          onImport={importPlan}
+          onNewPlan={handleNewPlan}
+          onOpenSettings={handleOpenSettings}
+          connected={connected}
+          onConnectPlan={handleOpenConnectModal}
+          onDisconnectPlan={collabSessionForPlan ? () => void handleDisconnectSession(collabSessionForPlan.roomId) : undefined}
+          collabSession={collabSessionForPlan}
+          collabTransportState={collabTransportForPlan}
+          collabSessionCount={collabSessionList.length}
+          collabStatusByPlan={collabStatusByPlan}
+          onToggleSidebar={toggleSidebar}
+        />
+        </div>
+        {!sidebarCollapsed && (
+          <div
+            className="fp-sidebar-resizer"
+            data-active={sidebarResizing}
+            onPointerDown={startSidebarResize}
+            onDoubleClick={() => {
+              setSidebarWidth(260);
+              localStorage.setItem("flowplan.sidebar.width", "260");
+            }}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sidebar"
+          />
+        )}
+      </aside>
+
+      <main className="fp-main">
+        <div className="fp-stage">
+      <div className="absolute inset-0">
         {!plan ? (
           <div className="flex items-center justify-center h-full flex-col gap-3">
             <div className="text-[13px] text-fp-dim text-center">
@@ -2392,50 +2499,59 @@ export default function App() {
           </div>
         )}
       </div>
-
-      <CollabCursorLayer cursors={activeCollabCursors} frame={canvasFrame} viewport={canvasViewport} />
-
-      <div
-        className="fixed z-10"
-        style={{ top: "var(--spacing-fp-gap)", left: "var(--spacing-fp-gap)", bottom: "var(--spacing-fp-gap)" }}
-      >
-        <Sidebar
-          plans={plans}
-          projects={projects}
-          projectHealth={projectHealth}
-          activeId={activePlanId}
-          onSelect={setActivePlanId}
-          onOpenProject={handleOpenProject}
-          onRenameProject={handleRenameProject}
-          onRelinkProject={handleRelinkProject}
-          onRemoveProject={handleRemoveProject}
-          onRevealProject={handleRevealProject}
-          onDelete={handleDeletePlan}
-          onTogglePin={handleTogglePin}
-          onImport={importPlan}
-          onNewPlan={handleNewPlan}
-          onOpenSettings={handleOpenSettings}
-          connected={connected}
-          onConnectPlan={handleOpenConnectModal}
-          onDisconnectPlan={collabSessionForPlan ? () => void handleDisconnectSession(collabSessionForPlan.roomId) : undefined}
-          collabSession={collabSessionForPlan}
-          collabTransportState={collabTransportForPlan}
-          collabSessionCount={collabSessionList.length}
-          collabStatusByPlan={collabStatusByPlan}
-        />
-      </div>
-
-      {plan && (
-        <div
-          className="fixed z-10 flex justify-start"
-          style={{ top: "var(--spacing-fp-gap)", left: "calc(var(--spacing-fp-sidebar) + var(--spacing-fp-gap) * 2)" }}
-        >
+          {/* The toolbar shares the title bar row and floats over the canvas: no bar of its own. */}
+          <header
+            className="fp-titlebar"
+            data-tauri-drag-region="deep"
+            style={{ paddingLeft: sidebarCollapsed && OVERLAY_TITLEBAR ? 84 : 12 }}
+          >
+        {sidebarCollapsed && (
+          <GlassButton aria-label="Show sidebar" title="Show sidebar (⌘B)" onClick={toggleSidebar} className="w-10 !px-0">
+            <SidebarSimple size={17} />
+          </GlassButton>
+        )}
+          {plan ? (
           <Toolbar
+            presence={
+              <div
+                className="inline-flex shrink-0 items-center gap-2"
+                title={`${presenceStatusLabel} · ${activeUsers.length} active${collabSessionForPlan ? ` · ${collabSessionForPlan.roomId}` : ""}`}
+              >
+                {collabSessionForPlan && (
+                  <span
+                    className={`h-2 w-2 rounded-full ${collabSessionForPlan.status === "hosting" ? "bg-fp-accent" : "bg-fp-info"}`}
+                    aria-label={presenceStatusLabel}
+                  />
+                )}
+                <AvatarGroup users={activeUsers} />
+              </div>
+            }
             plan={plan}
             onToggleHistory={handleToggleHistory}
             historyOpen={histOpen}
             terminalOpen={terminalOpen}
             onToggleTerminal={api.isDesktop() ? () => setTerminalOpen((open) => !open) : undefined}
+            planRun={
+              api.isDesktop() && !canvasReadOnly
+                ? {
+                    running: planRun.state?.planId === plan.id,
+                    settled: planRun.progress.settled,
+                    total: planRun.progress.total,
+                    onStart: (tool) => {
+                      if (planRun.state) {
+                        showToast("A plan is already running", "Stop it before running another one.", true);
+                        return;
+                      }
+                      if (!plan.projectId || projectHealth[plan.projectId]?.exists === false) {
+                        showToast("Choose a project folder first", "The agent needs the folder this plan works in. Pick it from the folder button.", true);
+                        return;
+                      }
+                      planRun.start(plan.id, tool);
+                    },
+                    onStop: planRun.stop,
+                  }
+                : undefined
+            }
             onExportSvg={exportSvg}
             onExportJson={exportJson}
             onAddCard={handleNewCard}
@@ -2454,52 +2570,15 @@ export default function App() {
             onRelinkProject={handleRelinkProject}
             onRevealProject={handleRevealProject}
           />
+          ) : (
+            <span className="text-[13px] font-semibold text-white/70">FlowPlan</span>
+          )}
+          </header>
         </div>
-      )}
-
-      {plan && (
-        <div
-          className="fixed z-10"
-          style={{ top: "var(--spacing-fp-gap)", right: presenceRightOffset }}
-        >
-          <div className="h-[var(--spacing-fp-toolbar)] border border-white/8 bg-[rgba(32,33,36,0.58)] backdrop-blur-[28px] supports-[backdrop-filter]:backdrop-saturate-150 rounded-full inline-flex items-center gap-3 px-3.5 shrink-0 animate-toolbar-in">
-            <div className="inline-flex items-center gap-2 rounded-full bg-white/[0.03] px-2.5 py-1">
-              <div
-                className={`w-1.5 h-1.5 rounded-full ${
-                  collabSessionForPlan
-                    ? collabSessionForPlan.status === "hosting"
-                      ? "bg-fp-accent"
-                      : "bg-fp-info"
-                    : "bg-white/28"
-                }`}
-              />
-              <span className="text-[11px] font-medium text-white/62">{presenceStatusLabel}</span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <div className="text-right">
-                <div className="text-[11px] font-medium text-white/74">
-                  {activeUsers.length} active
-                </div>
-                <div className="text-[10px] text-white/28">
-                  {collabSessionForPlan ? collabSessionForPlan.roomId : "Current plan"}
-                </div>
-              </div>
-              <AvatarGroup users={activeUsers} />
-            </div>
-          </div>
-        </div>
-      )}
 
       {histOpen && oldCard && (
         <div
-          className="fixed border border-white/8 bg-[rgba(32,33,36,0.58)] backdrop-blur-[28px] supports-[backdrop-filter]:backdrop-saturate-150 rounded-2xl z-[51] flex flex-col overflow-hidden animate-drawer-in"
-          style={{
-            top: "var(--spacing-fp-gap)",
-            bottom: "var(--spacing-fp-gap)",
-            right: "calc(var(--spacing-fp-history) + var(--spacing-fp-drawer) + var(--spacing-fp-gap) * 3)",
-            width: "var(--spacing-fp-drawer)",
-          }}
+          className="fp-dock-right w-[var(--spacing-fp-drawer)]"
         >
           <DetailDrawer
             card={oldCard}
@@ -2519,12 +2598,7 @@ export default function App() {
 
       {histOpen && histCard && (
         <div
-          className="fixed border border-white/8 bg-[rgba(32,33,36,0.58)] backdrop-blur-[28px] supports-[backdrop-filter]:backdrop-saturate-150 rounded-2xl z-50 flex flex-col overflow-hidden animate-drawer-in w-[var(--spacing-fp-drawer)]"
-          style={{
-            top: "var(--spacing-fp-gap)",
-            bottom: "var(--spacing-fp-gap)",
-            right: "calc(var(--spacing-fp-history) + var(--spacing-fp-gap) * 2)",
-          }}
+          className="fp-dock-right w-[var(--spacing-fp-drawer)]"
         >
           <DetailDrawer
             card={histCard}
@@ -2547,8 +2621,7 @@ export default function App() {
 
       {histOpen && (
         <div
-          className="fixed border border-white/8 bg-[rgba(32,33,36,0.58)] backdrop-blur-[28px] supports-[backdrop-filter]:backdrop-saturate-150 rounded-2xl z-50 flex flex-col overflow-hidden animate-drawer-in w-[var(--spacing-fp-history)]"
-          style={{ top: "var(--spacing-fp-gap)", bottom: "var(--spacing-fp-gap)", right: "var(--spacing-fp-gap)" }}
+          className="fp-dock-right w-[var(--spacing-fp-history)]"
         >
           <HistoryPanel
             entries={history}
@@ -2586,8 +2659,7 @@ export default function App() {
 
       {!histOpen && selectedCard && (
         <div
-          className="fixed border border-white/8 bg-[rgba(32,33,36,0.58)] backdrop-blur-[28px] supports-[backdrop-filter]:backdrop-saturate-150 rounded-2xl z-50 flex flex-col overflow-hidden animate-drawer-in w-[var(--spacing-fp-drawer)]"
-          style={{ top: "var(--spacing-fp-gap)", bottom: "var(--spacing-fp-gap)", right: "var(--spacing-fp-gap)" }}
+          className="fp-dock-right w-[var(--spacing-fp-drawer)]"
         >
           <DetailDrawer
             key={[
@@ -2681,6 +2753,25 @@ export default function App() {
           />
         </div>
       )}
+
+            {api.isDesktop() && (
+              <TerminalPanel
+                width={agentWidth}
+                onResize={setAgentWidth}
+                findCard={(planId, cardId) => plans.find((candidate) => candidate.id === planId)?.steps.find((step) => step.id === cardId)}
+                open={terminalOpen}
+                onClose={() => setTerminalOpen(false)}
+                project={projects.find((candidate) => candidate.id === plan?.projectId) ?? null}
+                onShowCard={(planId, cardId) => {
+                  setActivePlanId(planId);
+                  setSelectedCardId(cardId);
+                }}
+                onError={(title, detail) => showToast(title, detail, true)}
+              />
+            )}
+      </main>
+
+      <CollabCursorLayer cursors={activeCollabCursors} frame={canvasFrame} viewport={canvasViewport} />
 
       {codeViewer && (
         <CodeViewer
@@ -2813,6 +2904,8 @@ export default function App() {
           profile={profile}
           onClose={() => setSettingsOpen(false)}
           onSave={handleSaveProfile}
+          onOpenTerminal={() => setTerminalOpen(true)}
+          projects={projects}
         />
       )}
 
@@ -2828,11 +2921,11 @@ export default function App() {
 
       {rejoinPrompt && (
         <div
-          className="fixed inset-0 bg-black/30 backdrop-blur-sm z-[1200] flex items-center justify-center animate-modal-overlay"
+          className="fixed inset-0 fp-scrim z-[1200] flex items-center justify-center animate-modal-overlay"
           onClick={() => setRejoinPrompt(null)}
         >
-          <div
-            className="relative w-[420px] flex flex-col animate-modal-in rounded-xl overflow-hidden border border-white/[0.08] bg-[rgba(32,33,36,0.95)] p-6"
+          <GlassSurface
+            className="relative w-[420px] flex flex-col animate-modal-in rounded-[22px] overflow-hidden p-6"
             onClick={(event) => event.stopPropagation()}
           >
             <h1 className="text-[16px] font-semibold text-fp-text mb-3">Host Has The Latest Shared Version</h1>
@@ -2869,17 +2962,17 @@ export default function App() {
                 Cancel
               </Button>
             </div>
-          </div>
+          </GlassSurface>
         </div>
       )}
 
       {dialog && (
         <div
-          className="fixed inset-0 bg-black/30 backdrop-blur-sm z-[1200] flex items-center justify-center animate-modal-overlay"
+          className="fixed inset-0 fp-scrim z-[1200] flex items-center justify-center animate-modal-overlay"
           onClick={() => setDialog(null)}
         >
-          <div
-            className="relative w-[380px] flex flex-col animate-modal-in rounded-xl overflow-hidden border border-white/[0.08] bg-[rgba(32,33,36,0.95)] p-6 text-center"
+          <GlassSurface
+            className="relative w-[380px] flex flex-col animate-modal-in rounded-[22px] overflow-hidden p-6 text-center"
             onClick={(e) => e.stopPropagation()}
           >
             <h1 className="text-[16px] font-semibold text-fp-text mb-3">{dialog.title}</h1>
@@ -2887,24 +2980,12 @@ export default function App() {
             <Button variant="glassy" size="md" onClick={() => setDialog(null)} className="w-full">
               OK
             </Button>
-          </div>
+          </GlassSurface>
         </div>
       )}
 
       {runFlow.element}
 
-      <TerminalPanel
-        open={terminalOpen}
-        onClose={() => setTerminalOpen(false)}
-        project={projects.find((candidate) => candidate.id === plan?.projectId) ?? null}
-        leftOffset="calc(var(--spacing-fp-sidebar) + var(--spacing-fp-gap) * 2)"
-        rightOffset={presenceRightOffset}
-        onShowCard={(planId, cardId) => {
-          setActivePlanId(planId);
-          setSelectedCardId(cardId);
-        }}
-        onError={(title, detail) => showToast(title, detail, true)}
-      />
 
       {quitPrompt !== null && (
         <ConfirmDialog
@@ -2934,24 +3015,23 @@ export default function App() {
       )}
 
       {toast && (
-        <div
-          className={`animate-toast fixed bottom-4 right-4 z-[1100] max-w-[300px] rounded-2xl border backdrop-blur-[20px] py-2.5 px-3.5 flex items-center gap-2.5 ${
-            toast.error
-              ? "bg-[rgba(234,67,53,0.08)] border-fp-danger/20 text-fp-danger"
-              : "bg-[rgba(32,33,36,0.72)] border-white/8 text-white/80"
+        <GlassSurface
+          className={`animate-toast fixed bottom-4 right-4 z-[1100] flex max-w-[320px] items-center gap-2.5 rounded-[16px] px-3.5 py-2.5 ${
+            toast.error ? "text-[#ff6b61]" : "text-white/85"
           }`}
         >
-          <div className="flex-1 min-w-0">
-            <div className="text-[12px] font-medium">{toast.text}</div>
-            {toast.file && <div className="text-[10px] text-white/30 font-mono mt-0.5 truncate">{toast.file}</div>}
+          <div className="min-w-0 flex-1">
+            <div className="text-[12.5px] font-medium">{toast.text}</div>
+            {toast.file && <div className="mt-0.5 truncate font-mono text-[10.5px] text-white/40">{toast.file}</div>}
           </div>
           <button
             onClick={() => setToast(null)}
-            className="shrink-0 bg-transparent border-none text-white/25 hover:text-white/50 cursor-pointer p-0 transition-colors"
+            aria-label="Dismiss"
+            className="shrink-0 cursor-pointer border-none bg-transparent p-0 text-white/35 transition-colors hover:text-white/70"
           >
             <X size={12} />
           </button>
-        </div>
+        </GlassSurface>
       )}
     </div>
   );

@@ -38,7 +38,17 @@ impl SessionTool {
         }
     }
 
-    fn binary(self) -> &'static str {
+    /// The key used in settings files.
+    pub fn key(self) -> &'static str {
+        match self {
+            SessionTool::Claude => "claude",
+            SessionTool::Codex => "codex",
+            SessionTool::Agy => "agy",
+            SessionTool::Shell => "shell",
+        }
+    }
+
+    pub fn binary(self) -> &'static str {
         match self {
             SessionTool::Claude => "claude",
             SessionTool::Codex => "codex",
@@ -342,6 +352,15 @@ pub struct CardRunRequest<'a> {
 }
 
 pub fn build_launch(tool: SessionTool, run: Option<CardRunRequest>) -> Result<Launch, String> {
+    let mut launch = build_launch_inner(tool, run)?;
+    let extra = crate::providers::launch_args(tool, &crate::providers::for_tool(tool));
+    if !extra.is_empty() {
+        launch.args.splice(0..0, extra);
+    }
+    Ok(launch)
+}
+
+fn build_launch_inner(tool: SessionTool, run: Option<CardRunRequest>) -> Result<Launch, String> {
     if tool == SessionTool::Shell {
         return Ok(Launch {
             program: PathBuf::from(user_shell()),

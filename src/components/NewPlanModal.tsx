@@ -1,10 +1,12 @@
 import { useState } from "react";
+import { GlassSurface } from "./ui/GlassPanel";
 import { X, Plus, FolderOpen } from "@phosphor-icons/react";
 import * as api from "../lib/api";
 import type { Plan, Project } from "../types";
 import useEscapeClose from "../hooks/useEscapeClose";
 import Button from "./ui/Button";
 import IconButton from "./ui/IconButton";
+import Select from "./ui/Select";
 
 interface NewPlanModalProps {
   projects: Project[];
@@ -75,11 +77,11 @@ export default function NewPlanModal({
 
   return (
     <div
-      className="fixed inset-0 bg-black/30 backdrop-blur-sm z-[1000] flex items-center justify-center animate-modal-overlay"
+      className="fixed inset-0 fp-scrim z-[1000] flex items-center justify-center animate-modal-overlay"
       onClick={onClose}
     >
-      <div
-        className="relative w-[400px] max-h-[80vh] flex flex-col animate-modal-in rounded-xl overflow-hidden border border-white/[0.08] bg-[rgba(32,33,36,0.95)]"
+      <GlassSurface
+        className="relative w-[400px] max-h-[80vh] flex flex-col animate-modal-in rounded-[22px] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Close button — absolute top-right */}
@@ -119,18 +121,16 @@ export default function NewPlanModal({
             <div>
               <label className="fp-label">Project</label>
               <div className="flex items-center gap-2">
-                <select
+                <Select
+                  aria-label="Project"
+                  className="flex-1"
                   value={projectId}
-                  onChange={(e) => setProjectId(e.target.value)}
-                  className="fp-input flex-1 min-w-0 text-[12px]"
-                >
-                  <option value="">No project yet</option>
-                  {projects.map((project) => (
-                    <option key={project.id} value={project.id}>
-                      {project.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setProjectId}
+                  options={[
+                    { value: "", label: "No project yet" },
+                    ...projects.map((project) => ({ value: project.id, label: project.name, description: project.path })),
+                  ]}
+                />
                 <Button
                   variant="ghost"
                   size="md"
@@ -179,7 +179,7 @@ export default function NewPlanModal({
             Cancel
           </Button>
         </div>
-      </div>
+      </GlassSurface>
     </div>
   );
 }

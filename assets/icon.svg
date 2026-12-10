@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a7bff"/>
+      <stop offset="1" stop-color="#2353d6"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <!-- macOS icon grid: 824 squircle-ish tile centred in 1024 -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#sheen)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="3"/>
+  <!-- F: a stem and two arms, the lower arm ending in a flow node -->
+  <g fill="#ffffff">
+    <rect x="330" y="270" width="104" height="484" rx="52"/>
+    <rect x="330" y="270" width="372" height="104" rx="52"/>
+    <rect x="330" y="462" width="236" height="100" rx="50"/>
+  </g>
+  <circle cx="660" cy="512" r="62" fill="#ffffff"/>
+  <circle cx="660" cy="512" r="30" fill="#2a62e8"/>
+</svg>

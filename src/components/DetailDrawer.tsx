@@ -21,6 +21,7 @@ import Chip, { type ChipVariant } from "./ui/Chip";
 import SegmentedControl from "./ui/SegmentedControl";
 import { TYPE_CHIP, TYPE_GRADIENT } from "../lib/cardTypes";
 import Avatar from "./ui/Avatar";
+import Select from "./ui/Select";
 
 /* ---- Props ---- */
 interface DetailDrawerProps {
@@ -476,22 +477,17 @@ function DetailDrawer({
             {/* Project */}
             <div>
               <label className="fp-label">Runs in</label>
-              <select
+              <Select
+                aria-label="Runs in"
                 value={editProjectId}
-                onChange={(e) => setEditProjectId(e.target.value)}
-                className="fp-input text-xs"
-              >
-                <option value="">
-                  {planProject ? `Plan's project (${planProject.name})` : "Plan's project (none yet)"}
-                </option>
-                {projects
-                  .filter((project) => project.id !== planProjectId)
-                  .map((project) => (
-                    <option key={project.id} value={project.id}>
-                      {project.name} — {project.path}
-                    </option>
-                  ))}
-              </select>
+                onChange={setEditProjectId}
+                options={[
+                  { value: "", label: planProject ? `Plan's project · ${planProject.name}` : "Plan's project (none yet)", description: planProject?.path },
+                  ...projects
+                    .filter((project) => project.id !== planProjectId)
+                    .map((project) => ({ value: project.id, label: project.name, description: project.path })),
+                ]}
+              />
               <div className="mt-1 text-[11px] text-fp-dim leading-relaxed">
                 Pick another project only for multi-repo plans. Open new folders from the sidebar.
               </div>

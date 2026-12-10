@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { GlassSurface } from "./ui/GlassPanel";
 import { Check, Copy, LinkSimple, PlugsConnected, Sparkle, X } from "@phosphor-icons/react";
 import type { CollabSession, ConnectPlanDraft, Plan } from "../types";
 import {
@@ -105,11 +106,11 @@ export default function ConnectPlanModal({
 
   return (
     <div
-      className="fixed inset-0 bg-black/30 backdrop-blur-sm z-[1000] flex items-center justify-center animate-modal-overlay"
+      className="fixed inset-0 fp-scrim z-[1000] flex items-center justify-center animate-modal-overlay"
       onClick={onClose}
     >
-      <div
-        className="relative w-[440px] max-h-[84vh] flex flex-col animate-modal-in rounded-xl overflow-hidden border border-white/[0.08] bg-[rgba(32,33,36,0.95)]"
+      <GlassSurface
+        className="relative w-[440px] max-h-[84vh] flex flex-col animate-modal-in rounded-[22px] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <IconButton
@@ -293,7 +294,7 @@ export default function ConnectPlanModal({
             Close
           </Button>
         </div>
-      </div>
+      </GlassSurface>
     </div>
   );
 }

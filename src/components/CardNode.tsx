@@ -4,10 +4,7 @@ import { TC } from "../lib/theme";
 import { Md } from "../lib/markdown";
 import { formatCardRef } from "../lib/refs";
 import type { Card, FileChange } from "../types";
-import { Folders, File, Copy, MagnifyingGlass, Compass, Plus, PencilSimple, Flask, Play, TerminalWindow, Check, X as XIcon, Warning, ArrowBendDownRight } from "@phosphor-icons/react";
-import CardTag from "./ui/CardTag";
-import FileTag from "./ui/FileTag";
-import { TYPE_TAG_VARIANT, TYPE_BG } from "../lib/cardTypes";
+import { Folders, Copy, MagnifyingGlass, Compass, Plus, PencilSimple, Flask, Play, TerminalWindow, Check, X as XIcon, Warning, ArrowBendDownRight, ChatCircle } from "@phosphor-icons/react";
 import { changeLevel, levelSummary, normalizeChangeType } from "../lib/fileChanges";
 
 export const CW = 240;
@@ -123,15 +120,31 @@ function CopyRef({ card, planTitle }: { card: Card; planTitle: string }) {
 function ChangeDot({ changeType }: { changeType?: string }) {
   return (
     <span
-      className={`inline-block w-1 h-1 rounded-full mr-[3px] shrink-0 ${
-        changeType === "create" ? "bg-fp-success" : changeType === "delete" ? "bg-fp-danger" : changeType === "rename" ? "bg-fp-purple" : "bg-fp-orange"
+      className={`inline-block h-[5px] w-[5px] shrink-0 rounded-full ${
+        changeType === "create"
+          ? "bg-fp-success"
+          : changeType === "delete"
+            ? "bg-fp-danger"
+            : changeType === "rename"
+              ? "bg-fp-purple"
+              : changeType
+                ? "bg-fp-orange"
+                : "bg-white/25"
       }`}
     />
   );
 }
 
+/** "#4285f4" -> "66, 133, 244", for rgba(var(--tc), a). */
+function rgbOf(hex: string): string {
+  const value = hex.replace("#", "");
+  const full = value.length === 3 ? value.split("").map((c) => c + c).join("") : value;
+  const n = parseInt(full, 16);
+  return Number.isFinite(n) ? `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}` : "16, 185, 129";
+}
+
 /* ---- Main node ---- */
-function CardNode({ data, selected, isConnectable }: NodeProps & { data: CardNodeData }) {
+function CardNode({ data, isConnectable }: NodeProps & { data: CardNodeData }) {
   const { card, feedbackCount, planTitle, onFileClick, highlight, projectName, ready, onRun } = data;
   const runStatus = card.run?.status ?? "pending";
   const running = runStatus === "running";
@@ -143,49 +156,36 @@ function CardNode({ data, selected, isConnectable }: NodeProps & { data: CardNod
     highlight === "added" ? "var(--color-fp-success)" : highlight === "modified" ? "var(--color-fp-orange)" : null;
 
   const descTruncated =
-    card.description && card.description.length > 900
-      ? card.description.slice(0, 900) + "\u2026"
-      : card.description || "";
+    card.description && card.description.length > 600 ? card.description.slice(0, 600) + "\u2026" : card.description || "";
 
   const changedCount = Object.keys(card.fileChanges ?? {}).length;
-  const changeSummary = changedCount
-    ? `${changedCount} file${changedCount === 1 ? "" : "s"} · ${levelSummary(card.fileChanges)}`
-    : "";
-  const visibleFiles = card.files.slice(0, 3);
-  const extraCount = card.files.length - 3;
+  const changeSummary = changedCount ? levelSummary(card.fileChanges) : "";
+  const visibleFiles = card.files.slice(0, 2);
+  const extraCount = card.files.length - visibleFiles.length;
 
   return (
-    <>
-      <div
-        className={`group/card card-node flex flex-col gap-1.5 p-3 cursor-grab relative rounded-2xl border transition-all duration-150 ease-out
-          ${selected ? "border-white/15" : "border-white/8 hover:border-white/12"} ${running ? "fp-card-running" : ""}`}
-        style={{
+    <div
+      className="group/card fp-card card-node flex cursor-grab flex-col"
+      data-running={running}
+      data-status={runStatus}
+      style={
+        {
           width: CW,
           minHeight: CH,
-          background: TYPE_BG[card.type] || TYPE_BG.create,
-          ...(highlightColor
-            ? {
-                borderColor: highlightColor,
-                boxShadow: `0 0 12px ${highlightColor}25, 0 2px 8px rgba(0,0,0,0.2), inset 0 1px 0 rgba(255,255,255,0.06)`,
-              }
-            : {}),
-        }}
-      >
-        {/* ---- Top row: type tag + feedback + copy ---- */}
-        <div className="flex items-center gap-1">
-          <CardTag
-            variant={TYPE_TAG_VARIANT[card.type] || "default"}
-            icon={TypeIcon ? <TypeIcon size={9} weight="regular" /> : undefined}
-          >
-            {tc.l}
-          </CardTag>
-
-          {feedbackCount > 0 && <CardTag variant="orange">{feedbackCount}</CardTag>}
-
-          <StatusPill status={runStatus} ready={ready && runStatus === "pending"} summary={card.run?.summary} />
-
-          <span className="flex-1" />
-
+          "--tc": rgbOf(tc.c),
+          ...(highlightColor ? { outline: `1.5px solid ${highlightColor}`, outlineOffset: 2 } : {}),
+        } as React.CSSProperties
+      }
+    >
+      {/* ---- Header: type, status, actions ---- */}
+      <div className="flex items-center gap-2 px-3 pt-3">
+        <span className="fp-card-icon shrink-0">{TypeIcon ? <TypeIcon size={12} weight="bold" /> : null}</span>
+        <span className="text-[10px] font-semibold uppercase tracking-[0.06em]" style={{ color: `rgba(${rgbOf(tc.c)}, 0.95)` }}>
+          {tc.l}
+        </span>
+        <StatusPill status={runStatus} ready={ready && runStatus === "pending"} summary={card.run?.summary} />
+        <span className="flex-1" />
+        <div className="flex items-center gap-0.5">
           {onRun && (
             <button
               type="button"
@@ -195,86 +195,107 @@ function CardNode({ data, selected, isConnectable }: NodeProps & { data: CardNod
               }}
               title={running ? "Show terminal" : "Run this card"}
               aria-label={running ? "Show terminal" : "Run this card"}
-              className={`nodrag flex h-5 w-5 items-center justify-center rounded border-none bg-transparent cursor-pointer transition-all duration-150 ${
+              className={`nodrag flex h-[22px] w-[22px] items-center justify-center rounded-full border-none cursor-pointer transition-all duration-150 ${
                 running
-                  ? "text-[#93c5fd] hover:bg-white/[0.06]"
-                  : "text-white/25 opacity-0 hover:bg-white/[0.06] hover:text-fp-success group-hover/card:opacity-100 focus-visible:opacity-100"
+                  ? "bg-[rgba(96,165,250,0.16)] text-[#93c5fd] hover:bg-[rgba(96,165,250,0.26)]"
+                  : "bg-white/[0.06] text-white/60 opacity-0 hover:bg-fp-success/20 hover:text-fp-success group-hover/card:opacity-100 focus-visible:opacity-100"
               }`}
             >
-              {running ? <TerminalWindow size={11} /> : <Play size={10} weight="fill" />}
+              {running ? <TerminalWindow size={11} /> : <Play size={9} weight="fill" />}
             </button>
           )}
-
-          <CopyRef card={card} planTitle={planTitle} />
+          <span className="opacity-0 transition-opacity group-hover/card:opacity-100 focus-within:opacity-100">
+            <CopyRef card={card} planTitle={planTitle} />
+          </span>
         </div>
+      </div>
 
-        {/* ---- Title ---- */}
-        <div className="text-[12px] font-semibold text-fp-text leading-[1.35] overflow-hidden text-ellipsis [-webkit-line-clamp:2] [-webkit-box-orient:vertical] [display:-webkit-box] tracking-[-0.01em]">
+      {/* ---- Body ---- */}
+      <div className="fp-card-body flex flex-1 flex-col gap-1.5 px-3 pb-3 pt-2.5">
+        <div className="text-[13px] font-semibold leading-[1.3] tracking-[-0.015em] text-white/95 [-webkit-line-clamp:2] [-webkit-box-orient:vertical] [display:-webkit-box] overflow-hidden">
           {card.title}
         </div>
 
-        {/* ---- Description (markdown, expanded, max 6 lines) ---- */}
         {descTruncated && (
-          <div className="text-[11px] text-fp-muted leading-[1.45] overflow-hidden text-ellipsis [-webkit-line-clamp:6] [-webkit-box-orient:vertical] [display:-webkit-box] min-h-[94px]">
-            <Md text={descTruncated} fontSize={11} color="#a1a1aa" compact />
+          <div className="overflow-hidden text-[11px] leading-[1.5] text-white/55 [-webkit-line-clamp:3] [-webkit-box-orient:vertical] [display:-webkit-box]">
+            <Md text={descTruncated} fontSize={11} color="rgba(255,255,255,0.55)" compact />
           </div>
         )}
 
-        {/* ---- Project (only when it differs from the plan's) ---- */}
         {projectName && (
-          <div
-            className="text-[10px] font-mono text-fp-dim flex items-center gap-1 mt-auto"
-            title="This card runs in a different project than the plan"
-          >
-            <Folders size={10} weight="regular" className="shrink-0 opacity-50" />
-            <span className="overflow-hidden text-ellipsis whitespace-nowrap">{projectName}</span>
+          <div className="flex items-center gap-1 text-[10px] text-white/40" title="This card runs in a different project than the plan">
+            <Folders size={11} className="shrink-0" />
+            <span className="truncate">{projectName}</span>
           </div>
         )}
 
-        {/* ---- File tags ---- */}
-        {visibleFiles.length > 0 && (
-          <div className="flex flex-wrap gap-1 mt-0.5">
+        <span className="flex-1" />
+
+        {/* ---- Footer: files and feedback ---- */}
+        {(visibleFiles.length > 0 || feedbackCount > 0) && (
+          <div className="mt-1 flex min-w-0 items-center gap-1 overflow-hidden border-t border-white/[0.06] pt-2">
             {visibleFiles.map((f) => {
               const change = card.fileChanges?.[f];
               const fileName = f.split("/").pop() || f;
+              const intent = !!change && changeLevel(change) === "intent";
+              const Tag = change ? "button" : "span";
               return (
-                <FileTag
+                <Tag
                   key={f}
-                  dot={<ChangeDot changeType={change ? normalizeChangeType(change.changeType) : undefined} />}
-                  icon={<File size={9} weight="regular" className="opacity-40" />}
-                  onClick={change ? () => onFileClick(f, change) : undefined}
-                  className={change && changeLevel(change) === "intent" ? "!border-dashed !border-white/15" : ""}
+                  type={change ? "button" : undefined}
+                  className="fp-card-file nodrag"
+                  data-intent={intent}
+                  title={change?.summary ? `${f}\n${change.summary}` : f}
+                  onPointerDown={change ? (event: React.PointerEvent) => event.stopPropagation() : undefined}
+                  onClick={
+                    change
+                      ? (event: React.MouseEvent) => {
+                          event.stopPropagation();
+                          onFileClick(f, change);
+                        }
+                      : undefined
+                  }
                 >
-                  {fileName}
-                </FileTag>
+                  <ChangeDot changeType={change ? normalizeChangeType(change.changeType) : undefined} />
+                  <span className="truncate">{fileName}</span>
+                </Tag>
               );
             })}
-            {extraCount > 0 && <span className="text-[9px] text-white/25 px-1 self-center">+{extraCount}</span>}
+            {extraCount > 0 && <span className="shrink-0 px-0.5 text-[10px] font-medium text-white/35">+{extraCount}</span>}
+            <span className="min-w-1 flex-1" />
+            {feedbackCount > 0 && (
+              <span
+                className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-white/[0.08] px-1.5 text-[10px] font-semibold text-white/70"
+                title={`${feedbackCount} feedback`}
+              >
+                <ChatCircle size={11} weight="fill" />
+                {feedbackCount}
+              </span>
+            )}
           </div>
         )}
         {changeSummary && (
-          <div className="text-[9.5px] text-white/30 tracking-[0.01em]" title="Proposed changes by detail level">
-            {changeSummary}
+          <div className="text-[9.5px] text-white/30" title="Proposed changes by detail level">
+            {changedCount} file{changedCount === 1 ? "" : "s"} · {changeSummary}
           </div>
         )}
-
-        {/* ---- Handles (only inside ReactFlow) ---- */}
-        {isConnectable !== false && (
-          <>
-            <Handle
-              type="target"
-              position={Position.Left}
-              className="!w-2 !h-2 !bg-white/20 !border !border-white/10 !rounded-full hover:!bg-fp-accent/50 hover:!border-fp-accent/30 !transition-colors"
-            />
-            <Handle
-              type="source"
-              position={Position.Right}
-              className="!w-2 !h-2 !bg-white/20 !border !border-white/10 !rounded-full hover:!bg-fp-accent/50 hover:!border-fp-accent/30 !transition-colors"
-            />
-          </>
-        )}
       </div>
-    </>
+
+      {isConnectable !== false && (
+        <>
+          <Handle
+            type="target"
+            position={Position.Left}
+            className="!h-2.5 !w-2.5 !rounded-full !border-2 !border-[#1c1d22] !bg-white/30 !transition-colors hover:!bg-fp-accent"
+          />
+          <Handle
+            type="source"
+            position={Position.Right}
+            className="!h-2.5 !w-2.5 !rounded-full !border-2 !border-[#1c1d22] !bg-white/30 !transition-colors hover:!bg-fp-accent"
+          />
+        </>
+      )}
+    </div>
   );
 }
 

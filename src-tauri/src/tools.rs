@@ -32,10 +32,15 @@ struct CreatePlanParams {
     icon: String,
     description: String,
     /// Absolute path of the project folder the work happens in, normally your
-    /// current working directory. FlowPlan groups the plan under that project
-    /// (creating it on first use). Omit only when the work has no folder.
+    /// current working directory. It must exist. FlowPlan groups the plan
+    /// under that project, adding the folder on first use unless the user
+    /// only allows existing projects. Ignored when project_id is given.
     #[serde(default)]
     project_path: Option<String>,
+    /// Id of a project FlowPlan already knows (see list_projects). Use it to
+    /// put the plan in an existing project without passing a path.
+    #[serde(default)]
+    project_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -349,6 +354,57 @@ fn file_change_overview(card: &Card) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// "api (/Users/me/code/api, id project_1), web (…)" for error hints.
+fn known_projects(projects: &[Project]) -> String {
+    if projects.is_empty() {
+        return "FlowPlan knows no projects yet".into();
+    }
+    let list: Vec<String> = projects
+        .iter()
+        .map(|project| format!("{} ({}, id {})", project.name, project.path, project.id))
+        .collect();
+    format!("Known projects: {}", list.join("; "))
+}
+
+/// The project a new plan goes into: an explicit id, else the folder (added
+/// when the settings allow and it exists), else the user's default project.
+fn resolve_plan_project(
+    projects: &mut Vec<Project>,
+    project_id: Option<&str>,
+    project_path: Option<&str>,
+    settings: &crate::mcp_settings::McpSettings,
+) -> Result<Option<String>, String> {
+    if let Some(id) = project_id.map(str::trim).filter(|id| !id.is_empty()) {
+        return if projects.iter().any(|project| project.id == id) {
+            Ok(Some(id.to_string()))
+        } else {
+            Err(format!("No project with id '{id}'. {}.", known_projects(projects)))
+        };
+    }
+    if let Some(path) = project_path.map(str::trim).filter(|path| !path.is_empty()) {
+        if let Some(normalized) = state::normalize_project_path(path) {
+            if let Some(project) = projects.iter().find(|project| project.path == normalized) {
+                return Ok(Some(project.id.clone()));
+            }
+        }
+        if settings.new_folder_policy == crate::mcp_settings::NewFolderPolicy::ExistingOnly {
+            return Err(format!(
+                "'{path}' is not a FlowPlan project, and the user only allows plans in existing projects. Pass project_id of one of them, or ask the user to add the folder. {}.",
+                known_projects(projects)
+            ));
+        }
+        crate::mcp_settings::check_folder(path)?;
+        return state::find_or_create_project(projects, path)
+            .map(Some)
+            .ok_or_else(|| format!("'{path}' is not a usable folder path."));
+    }
+    Ok(settings
+        .default_project_id
+        .as_deref()
+        .filter(|id| projects.iter().any(|project| project.id == *id))
+        .map(str::to_string))
+}
+
 fn project_path_of(projects: &[Project], project_id: Option<&str>) -> Option<String> {
     let project_id = project_id?;
     projects
@@ -446,16 +502,14 @@ impl PlannerHandler {
         Parameters(params): Parameters<CreatePlanParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let mut state = self.state.write().await;
-        let project_id = match params.project_path.as_deref().map(str::trim) {
-            None | Some("") => None,
-            Some(path) => match state::find_or_create_project(&mut state.projects, path) {
-                Some(id) => Some(id),
-                None => {
-                    return Ok(CallToolResult::error(vec![Content::text(format!(
-                        "project_path '{path}' is not an absolute path. Pass the absolute path of your working directory, e.g. /Users/me/code/app."
-                    ))]));
-                }
-            },
+        let project_id = match resolve_plan_project(
+            &mut state.projects,
+            params.project_id.as_deref(),
+            params.project_path.as_deref(),
+            &crate::mcp_settings::load(),
+        ) {
+            Ok(id) => id,
+            Err(message) => return Ok(CallToolResult::error(vec![Content::text(message)])),
         };
         let plan = Plan {
             id: state::gen_id("plan"),
@@ -919,7 +973,7 @@ impl PlannerHandler {
     }
 
     #[tool(
-        description = "List the projects (folders) FlowPlan knows, with how many plans each has. A project is created automatically when create_plan gets a new project_path."
+        description = "List the projects (folders) FlowPlan knows, with how many plans each has. Pass a project's id to create_plan as project_id to put a plan in it, or pass your working directory as project_path."
     )]
     async fn list_projects(
         &self,
@@ -931,6 +985,7 @@ impl PlannerHandler {
             .iter()
             .map(|project| {
                 serde_json::json!({
+                    "id": project.id,
                     "name": project.name,
                     "path": project.path,
                     "planCount": state
@@ -1446,6 +1501,7 @@ mod tests {
             icon: String::new(),
             description: String::new(),
             project_path: path,
+            project_id: None,
         };
         let api_path = api.to_string_lossy().to_string();
         for path in [Some(api_path.clone()), Some(format!("{api_path}/")), None] {

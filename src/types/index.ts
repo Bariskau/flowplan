@@ -279,3 +279,29 @@ export interface PlanHistory {
   hasMore?: boolean;
   hasPrevious?: boolean;
 }
+
+/** Per-machine defaults a CLI session starts with. Empty means the CLI's own default. */
+export interface ProviderSettings {
+  model: string;
+  effort: string;
+  permissionMode: string;
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
+}
+
+export type NewFolderPolicy = "create" | "existing_only";
+
+export interface McpSettings {
+  newFolderPolicy: NewFolderPolicy;
+  defaultProjectId: string | null;
+}
+
+export interface McpConnectionInfo {
+  httpUrl: string;
+  stdioCommand: string | null;
+  stdioArgs: string[];
+  claudeDesktopConfig: string | null;
+}

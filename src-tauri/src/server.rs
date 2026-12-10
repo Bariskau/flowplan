@@ -104,7 +104,7 @@ fn parse_card_type(value: &str) -> CardType {
     }
 }
 
-const SERVER_PORT: u16 = 3100;
+pub const SERVER_PORT: u16 = 3100;
 
 /// Browser origins that may call this server: the app's own webview and the
 /// local dev servers. Agents (CLI MCP clients) send no Origin at all.

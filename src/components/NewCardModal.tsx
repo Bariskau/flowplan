@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { GlassSurface } from "./ui/GlassPanel";
 import { X, Plus, ChatCircleDots, Folders, Lightning, PencilSimple, CheckCircle } from "@phosphor-icons/react";
 import { TC } from "../lib/theme";
 import * as api from "../lib/api";
@@ -10,6 +11,7 @@ import Chip from "./ui/Chip";
 import SegmentedControl from "./ui/SegmentedControl";
 import { Md } from "../lib/markdown";
 import { TYPE_CHIP, TYPE_GRADIENT } from "../lib/cardTypes";
+import Select from "./ui/Select";
 
 const TYPE_ICON: Record<string, React.ReactNode> = {
   research: <ChatCircleDots size={12} weight="regular" />,
@@ -91,11 +93,11 @@ export default function NewCardModal({
 
   return (
     <div
-      className="fixed inset-0 bg-black/30 backdrop-blur-sm z-[1000] flex items-center justify-center animate-modal-overlay"
+      className="fixed inset-0 fp-scrim z-[1000] flex items-center justify-center animate-modal-overlay"
       onClick={onClose}
     >
-      <div
-        className="relative w-[400px] max-h-[80vh] flex flex-col animate-modal-in rounded-xl overflow-hidden border border-white/[0.08] bg-[rgba(32,33,36,0.95)]"
+      <GlassSurface
+        className="relative w-[400px] max-h-[80vh] flex flex-col animate-modal-in rounded-[22px] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Type gradient tint */}
@@ -189,16 +191,15 @@ export default function NewCardModal({
             {otherProjects.length > 0 && (
               <div>
                 <label className="fp-label">Runs in</label>
-                <select value={projectId} onChange={(e) => setProjectId(e.target.value)} className="fp-input !text-xs">
-                  <option value="">
-                    {planProject ? `Plan's project (${planProject.name})` : "Plan's project"}
-                  </option>
-                  {otherProjects.map((project) => (
-                    <option key={project.id} value={project.id}>
-                      {project.name} — {project.path}
-                    </option>
-                  ))}
-                </select>
+                <Select
+                  aria-label="Runs in"
+                  value={projectId}
+                  onChange={setProjectId}
+                  options={[
+                    { value: "", label: planProject ? `Plan's project · ${planProject.name}` : "Plan's project", description: planProject?.path },
+                    ...otherProjects.map((project) => ({ value: project.id, label: project.name, description: project.path })),
+                  ]}
+                />
               </div>
             )}
           </div>
@@ -221,7 +222,7 @@ export default function NewCardModal({
             Cancel
           </Button>
         </div>
-      </div>
+      </GlassSurface>
     </div>
   );
 }

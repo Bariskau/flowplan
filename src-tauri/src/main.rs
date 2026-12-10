@@ -3,6 +3,9 @@ mod commands;
 mod execute;
 mod file_changes;
 mod projects;
+mod providers;
+mod mcp_settings;
+mod mcp_stdio;
 mod pty;
 mod runs;
 mod server;
@@ -80,6 +83,11 @@ async fn run_update_check<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
 }
 
 fn main() {
+    // Started by an MCP client as a stdio server: bridge to the running app, no UI.
+    if std::env::args().any(|arg| arg == "--mcp-stdio") {
+        mcp_stdio::run();
+        return;
+    }
     let app_state = Arc::new(RwLock::new(state::load_state()));
     let ct = CancellationToken::new();
     let server_state = app_state.clone();
@@ -91,6 +99,9 @@ fn main() {
         .manage(pty::PtyManager::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_app_state,
+            mcp_settings::get_mcp_settings,
+            mcp_settings::set_mcp_settings,
+            mcp_settings::mcp_connection_info,
             commands::add_feedback,
             commands::delete_feedback,
             commands::create_plan,
@@ -125,6 +136,9 @@ fn main() {
             pty::pty_list,
             pty::quit_app,
             execute::detect_cli_tools,
+            providers::get_provider_settings,
+            providers::set_provider_settings,
+            providers::list_cli_models,
             execute::preflight_run,
             execute::set_card_status,
             execute::mcp_server_status,

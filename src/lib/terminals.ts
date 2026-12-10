@@ -22,7 +22,7 @@ export interface TerminalEntry {
 type Listener = () => void;
 
 const THEME = {
-  background: "#141518",
+  background: "#00000000",
   foreground: "#d6d6dc",
   cursor: "#ff4d94",
   cursorAccent: "#141518",
@@ -126,9 +126,10 @@ class TerminalStore {
   private newTerminal() {
     const term = new Terminal({
       fontFamily: '"SF Mono", "JetBrains Mono", Menlo, monospace',
-      fontSize: 12,
-      lineHeight: 1.25,
+      fontSize: 11.5,
+      lineHeight: 1.3,
       cursorBlink: true,
+      allowTransparency: true,
       allowProposedApi: true,
       scrollback: 5000,
       theme: THEME,

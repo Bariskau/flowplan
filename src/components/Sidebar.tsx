@@ -13,8 +13,6 @@ import {
   Copy,
   DotsThreeVertical,
   DownloadSimple,
-  CloudCheck,
-  CloudSlash,
   MagnifyingGlass,
   Cards,
   CalendarBlank,
@@ -31,7 +29,10 @@ import {
   ArrowSquareOut,
   LinkSimple,
   PencilSimple,
+  SidebarSimple,
 } from "@phosphor-icons/react";
+import { OVERLAY_TITLEBAR } from "../lib/platform";
+import logoUrl from "../assets/logo.png";
 
 interface SidebarProps {
   plans: Plan[];
@@ -57,50 +58,12 @@ interface SidebarProps {
   collabTransportState?: CollabTransportState | null;
   collabSessionCount?: number;
   collabStatusByPlan?: Record<string, CollabSession["status"]>;
+  onToggleSidebar?: () => void;
 }
 
 /* ---- Logo ---- */
 const Logo = ({ size = 20 }: { size?: number }) => (
-  <div
-    style={{ width: size, height: size, borderRadius: size * 0.22 }}
-    className="bg-fp-raised flex items-center justify-center shrink-0"
-  >
-    <svg width={size * 0.72} height={size * 0.72} viewBox="0 0 251 260" fill="none">
-      <defs>
-        <radialGradient
-          id="sbfp1"
-          cx="0"
-          cy="0"
-          r="1"
-          gradientUnits="userSpaceOnUse"
-          gradientTransform="matrix(113.355,0,0,113.355,103.715,138.105)"
-        >
-          <stop offset=".156" stopColor="#474aff" />
-          <stop offset=".995" stopColor="#ff007a" />
-        </radialGradient>
-        <radialGradient
-          id="sbfp2"
-          cx="0"
-          cy="0"
-          r="1"
-          gradientUnits="userSpaceOnUse"
-          gradientTransform="matrix(21.338,0,0,21.338,98.615,170.162)"
-        >
-          <stop offset=".156" stopColor="#474aff" />
-          <stop offset=".995" stopColor="#ff007a" />
-        </radialGradient>
-      </defs>
-      <path
-        fill="url(#sbfp1)"
-        d="m228.25 106.76c-0.03-17.31-6.06-34.87-14.56-49.62-19.88-34.46-59.16-57.14-98.79-57.14-32.74 0-72 14.2-87.65 45.19-11.24 22.26-6.86 50.57 9.4 69.2 24.28 27.82 66.52 23.83 96.99 8.95 12.31-6.01 25.2-16.76 40.31-2.3 5.84 5.59 9.57 13.14 9.43 21.22-0.25 14.08-10.25 23.07-23.13 26.65-22.33 6.21-39.04 23.02-43.2 46.06-1.87 10.33-0.36 22.55 7.32 30.38 7.63 7.78 20.23 11.02 30.41 6.97 15.81-6.29 20.73-25.4 13.98-39.39-2.98-6.21-0.93-13.67 4.8-17.49 1.36-0.9 2.42-1.62 2.93-1.94 10.26-6.41 19.51-14.42 27.2-23.75 12.13-14.7 20.61-32.79 23.67-51.64q0.91-5.63 0.89-11.35z"
-      />
-      <path
-        fill="url(#sbfp2)"
-        fillRule="evenodd"
-        d="m104.98 187.72c-8.6 0-15.56-6.96-15.56-15.56 0-8.61 6.96-15.56 15.56-15.56 8.61 0 15.56 6.95 15.56 15.56 0 8.6-6.95 15.56-15.56 15.56z"
-      />
-    </svg>
-  </div>
+  <img src={logoUrl} width={size} height={size} alt="" draggable={false} className="shrink-0 select-none" style={{ margin: -size * 0.1 }} />
 );
 
 /* ---- Date formatting ---- */
@@ -176,13 +139,12 @@ function ProjectHeader({
           weight="bold"
           className={`shrink-0 text-white/30 transition-transform duration-150 ${collapsed ? "" : "rotate-90"}`}
         />
-        {missing ? (
-          <WarningCircle size={13} weight="fill" className="shrink-0 text-fp-danger" />
-        ) : collapsed ? (
-          <Folder size={13} className="shrink-0 text-white/40" />
-        ) : (
-          <FolderOpen size={13} className="shrink-0 text-white/40" />
-        )}
+        <span className="relative inline-flex shrink-0">
+          {collapsed ? <Folder size={14} className="text-white/45" /> : <FolderOpen size={14} className="text-white/45" />}
+          {missing && (
+            <span className="absolute -right-0.5 -top-0.5 h-[6px] w-[6px] rounded-full bg-[#f5b544]" title="Folder not found" />
+          )}
+        </span>
         {renaming ? (
           <input
             autoFocus
@@ -202,7 +164,7 @@ function ProjectHeader({
         ) : (
           <span
             className={`min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[12px] font-medium ${
-              missing ? "text-fp-danger/90" : "text-white/60"
+              missing ? "text-white/45" : "text-white/70"
             }`}
           >
             {project.name}
@@ -284,6 +246,7 @@ function Sidebar({
   collabTransportState,
   collabSessionCount = 0,
   collabStatusByPlan = {},
+  onToggleSidebar,
 }: SidebarProps) {
   const [search, setSearch] = useState("");
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(loadCollapsedProjects);
@@ -477,44 +440,54 @@ function Sidebar({
   };
 
   return (
-    <div className="w-[var(--spacing-fp-sidebar)] h-full rounded-2xl border border-white/8 bg-[rgba(32,33,36,0.58)] backdrop-blur-[28px] supports-[backdrop-filter]:backdrop-saturate-150 flex flex-col shrink-0 font-sans overflow-hidden animate-sidebar-in">
-      {/* ---- Header ---- */}
-      <div className="py-3 px-3 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2">
-          <Logo size={20} />
-          <span className="text-[13px] font-semibold text-white tracking-[-0.01em]">FlowPlan</span>
-          {/* MCP indicator */}
-          <div
-            className={`flex items-center gap-1.5 py-1 px-2 rounded-full text-[11px] font-semibold font-mono leading-none ${
-              connected ? "text-fp-accent bg-fp-accent-dim" : "text-fp-danger bg-fp-danger-dim"
-            }`}
-          >
-            {connected ? <CloudCheck size={13} weight="fill" /> : <CloudSlash size={13} />}
-            <span className="mt-px">MCP</span>
+    <div className="w-full h-full flex flex-col font-sans overflow-hidden">
+      {/* ---- Header: shares its row with the window controls, centred on them ---- */}
+      <div
+        data-tauri-drag-region="deep"
+        className="flex h-[52px] shrink-0 items-center gap-1 pr-2"
+        style={{ paddingLeft: OVERLAY_TITLEBAR ? 84 : 12 }}
+      >
+        {!OVERLAY_TITLEBAR && (
+          <div className="mr-1 flex items-center gap-2">
+            <Logo size={18} />
+            <span className="text-[13px] font-semibold tracking-[-0.01em] text-white">FlowPlan</span>
           </div>
-        </div>
-
-        <div className="flex items-center gap-1">
-          <DropdownMenu
-            align="right"
-            trigger={<IconButton variant="ghost" size="sm" icon={<Plus size={14} />} label="Add plan" />}
-          >
-            <DropdownItem onClick={() => onNewPlan()} icon={<Plus size={14} />} label="New Plan" />
-            <DropdownItem onClick={onOpenProject} icon={<FolderOpen size={14} />} label="Open Project…" />
-            <DropdownItem onClick={() => onImport()} icon={<DownloadSimple size={14} />} label="Import JSON" />
-          </DropdownMenu>
-          <IconButton
-            variant="ghost"
-            size="sm"
-            onClick={onOpenSettings}
-            icon={<GearSix size={14} />}
-            label="Settings"
+        )}
+        <span
+          className="mr-auto inline-flex h-6 items-center gap-1.5 text-[11px] font-medium leading-none text-white/50"
+          title={connected ? "MCP server is running on port 3100" : "MCP server is not reachable"}
+        >
+          <span
+            className={`h-[7px] w-[7px] rounded-full ${
+              connected ? "bg-[#34d399] shadow-[0_0_8px_rgba(52,211,153,0.8)]" : "bg-[#f87171] shadow-[0_0_8px_rgba(248,113,113,0.7)]"
+            }`}
           />
-        </div>
+          MCP
+        </span>
+        <DropdownMenu
+          align="right"
+          trigger={
+            <button type="button" className="fp-icon-btn" aria-label="Add plan" title="Add plan">
+              <Plus size={16} />
+            </button>
+          }
+        >
+          <DropdownItem onClick={() => onNewPlan()} icon={<Plus size={14} />} label="New Plan" />
+          <DropdownItem onClick={onOpenProject} icon={<FolderOpen size={14} />} label="Open Project…" />
+          <DropdownItem onClick={() => onImport()} icon={<DownloadSimple size={14} />} label="Import JSON" />
+        </DropdownMenu>
+        <button type="button" className="fp-icon-btn" onClick={onOpenSettings} aria-label="Settings" title="Settings">
+          <GearSix size={16} />
+        </button>
+        {onToggleSidebar && (
+          <button type="button" className="fp-icon-btn" onClick={onToggleSidebar} aria-label="Hide sidebar" title="Hide sidebar (⌘B)">
+            <SidebarSimple size={17} />
+          </button>
+        )}
       </div>
 
       {/* ---- Search bar ---- */}
-      <div className="mx-3 mb-1 flex items-center px-3 py-1.5 rounded-full bg-white/4 transition-colors duration-200 focus-within:bg-white/8">
+      <div className="mx-2.5 mb-1.5 mt-1 flex h-8 items-center rounded-full bg-white/[0.07] px-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)] transition-colors duration-200 focus-within:bg-white/[0.11]">
         <MagnifyingGlass size={14} className="text-white/30 mr-2 shrink-0" />
         <input
           type="text"
