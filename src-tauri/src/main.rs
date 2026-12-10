@@ -106,6 +106,7 @@ fn main() {
             commands::add_feedback,
             commands::delete_feedback,
             commands::update_feedback,
+            commands::reply_feedback,
             commands::create_plan,
             commands::import_plan,
             commands::save_positions,

@@ -90,6 +90,20 @@ export async function addFeedback(
   return r.json();
 }
 
+/** The person's follow-up in a feedback thread; the item waits for the agent again. */
+export async function replyFeedback(id: string, text: string, base = LOCAL_API_BASE): Promise<void> {
+  if (shouldInvokeLocally(base)) {
+    await invoke("reply_feedback", { id, text });
+    return;
+  }
+  const r = await fetch(`${base}/feedback/${id}/reply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (!r.ok) throw new Error("reply failed");
+}
+
 export async function updateFeedback(
   id: string,
   changes: { resolved?: boolean; sentToAgent?: boolean },

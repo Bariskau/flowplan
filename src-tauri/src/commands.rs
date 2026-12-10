@@ -208,6 +208,7 @@ pub async fn add_feedback(
         owner_avatar_seed: owner_avatar_seed.unwrap_or_default(),
         resolved: false,
         sent_to_agent: false,
+        replies: Vec::new(),
     };
     let id = fb.id.clone();
     s.feedbacks.push(fb);
@@ -235,6 +236,27 @@ pub async fn update_feedback(
     if let Some(sent) = sent_to_agent {
         feedback.sent_to_agent = sent;
     }
+    state::save_state(&s);
+    Ok(serde_json::json!({ "ok": true }))
+}
+
+/// The person's follow-up in a feedback thread.
+#[tauri::command]
+pub async fn reply_feedback(
+    st: TauriState<'_, SharedState>,
+    id: String,
+    text: String,
+) -> Result<serde_json::Value, String> {
+    if text.trim().is_empty() {
+        return Err("Reply is empty".to_string());
+    }
+    let mut s = st.write().await;
+    let feedback = s
+        .feedbacks
+        .iter_mut()
+        .find(|feedback| feedback.id == id)
+        .ok_or("Feedback not found")?;
+    feedback.add_user_reply(text);
     state::save_state(&s);
     Ok(serde_json::json!({ "ok": true }))
 }

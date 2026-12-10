@@ -158,6 +158,14 @@ export interface Feedback {
   resolved?: boolean;
   /** Typed into a live agent session when it was sent. */
   sentToAgent?: boolean;
+  /** The thread after `text` and the first `answer`, oldest first. */
+  replies?: FeedbackReply[];
+}
+
+export interface FeedbackReply {
+  author: "user" | "agent";
+  text: string;
+  timestamp: number;
 }
 
 export interface AppState {

@@ -132,7 +132,8 @@ struct GetAllFeedbackParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 struct AnswerFeedbackParams {
     feedback_id: String,
-    /// The answer, short and specific. Markdown is rendered.
+    /// The answer, short and specific. Markdown is rendered. If the person
+    /// replied to an earlier answer, this answers their latest reply.
     answer: String,
 }
 
@@ -681,7 +682,10 @@ impl PlannerHandler {
                 ))]));
             }
             let resolve_ref = |reference: &str| -> String {
-                if let Some(idx) = reference.strip_prefix('$').and_then(|n| n.parse::<usize>().ok()) {
+                if let Some(idx) = reference
+                    .strip_prefix('$')
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
                     if idx < generated_ids.len() {
                         return generated_ids[idx].clone();
                     }
@@ -1179,7 +1183,7 @@ impl PlannerHandler {
     }
 
     #[tool(
-        description = "Get pending feedback from the person: questions to answer and directives or issues to act on. Pass plan_id to limit it to one plan."
+        description = "Get pending feedback from the person: questions to answer and directives or issues to act on. Each item may carry a thread (`answer`, then `replies`); the person's latest reply is what needs your answer. Pass plan_id to limit it to one plan."
     )]
     async fn get_all_feedback(
         &self,
@@ -1209,7 +1213,7 @@ impl PlannerHandler {
         let pending: Vec<&Feedback> = state
             .feedbacks
             .iter()
-            .filter(|feedback| !feedback.read && feedback.answer.is_none())
+            .filter(|feedback| !feedback.read && !feedback.resolved && feedback.awaits_agent())
             .filter(|feedback| {
                 card_scope
                     .as_ref()
@@ -1240,7 +1244,9 @@ impl PlannerHandler {
         )]))
     }
 
-    #[tool(description = "Answer a feedback question.")]
+    #[tool(
+        description = "Answer feedback: a question, or the person's latest reply in an item's thread. The answer joins the thread they see on the card."
+    )]
     async fn answer_feedback(
         &self,
         Parameters(params): Parameters<AnswerFeedbackParams>,
@@ -1256,8 +1262,10 @@ impl PlannerHandler {
                 params.feedback_id
             ))]));
         };
-        feedback.answer = Some(params.answer);
-        feedback.read = true;
+        if params.answer.trim().is_empty() {
+            return Ok(tool_error("answer is empty."));
+        }
+        feedback.add_agent_answer(params.answer);
         state::save_state(&state);
         Ok(CallToolResult::success(vec![Content::text(
             serde_json::json!({ "ok": true }).to_string(),
@@ -1328,9 +1336,8 @@ impl PlannerHandler {
         }
         if let Some(notes) = params.dependency_notes {
             let dependencies = card.dependencies.clone();
-            match collect_dependency_notes(notes, &dependencies, |reference| {
-                reference.to_string()
-            }) {
+            match collect_dependency_notes(notes, &dependencies, |reference| reference.to_string())
+            {
                 Ok(notes) => card.dependency_notes.extend(notes),
                 Err(message) => {
                     *plan = before_plan;
@@ -1659,7 +1666,8 @@ fn validate(plan: &Plan) -> serde_json::Value {
     });
     if let Some((waves, critical)) = plan_shape(plan) {
         let named = |ids: &[String]| ids.iter().map(|id| title(id)).collect::<Vec<_>>();
-        result["waves"] = serde_json::json!(waves.iter().map(|wave| named(wave)).collect::<Vec<_>>());
+        result["waves"] =
+            serde_json::json!(waves.iter().map(|wave| named(wave)).collect::<Vec<_>>());
         result["criticalPath"] = serde_json::json!(named(&critical));
     }
     result
@@ -1688,7 +1696,11 @@ pub(crate) fn plan_shape(plan: &Plan) -> Option<(Vec<Vec<String>>, Vec<String>)>
     // Depth of each card = 1 + deepest card it waits on; `via` is that card.
     let mut depth: Map<&str, usize> = Map::new();
     let mut via: Map<&str, &str> = Map::new();
-    let mut ordered = plan.steps.iter().map(|card| card.id.as_str()).collect::<Vec<_>>();
+    let mut ordered = plan
+        .steps
+        .iter()
+        .map(|card| card.id.as_str())
+        .collect::<Vec<_>>();
     ordered.sort_by_key(|id| plan.steps.iter().position(|card| card.id == *id));
     for _ in 0..=plan.steps.len() {
         let mut changed = false;
@@ -2045,7 +2057,6 @@ impl PlannerHandler {
     }
 }
 
-
 /// Turns note entries into the card's map, checking each names one of the
 /// card's own dependencies.
 fn collect_dependency_notes(
@@ -2060,7 +2071,11 @@ fn collect_dependency_notes(
             return Err(format!(
                 "dependency_notes names '{}', which is not in this card's dependencies ({}).",
                 entry.card,
-                if dependencies.is_empty() { "none".to_string() } else { dependencies.join(", ") }
+                if dependencies.is_empty() {
+                    "none".to_string()
+                } else {
+                    dependencies.join(", ")
+                }
             ));
         }
         notes.insert(

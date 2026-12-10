@@ -29,6 +29,7 @@ import { STATUS_COPY, relativeTime } from "./RunFlow";
 import { IS_MAC } from "../lib/platform";
 import { toolIcon, TOOL_LABEL } from "./TerminalPanel";
 import DropdownMenu, { DropdownItem } from "./ui/DropdownMenu";
+import { awaitsAgent, feedbackThread } from "../lib/feedback";
 import { DEPENDENCY_KIND_HINT, DEPENDENCY_KIND_LABEL, dependencyKind, unorderedSameFileCards } from "../lib/dependencies";
 import type { DependencyKind, DependencyNote } from "../types";
 
@@ -62,6 +63,8 @@ interface DetailDrawerProps {
   onSendToAgent?: (cardId: string, type: FeedbackKind, text: string) => void;
   /** Sends feedback already on the card to the agent. */
   onResendToAgent?: (feedback: Feedback) => void;
+  /** Adds the person's reply to a thread; send also types it into the agent session. True when saved. */
+  onReplyFeedback?: (feedback: Feedback, text: string, send: boolean) => Promise<boolean>;
   /** Who answers there, e.g. "Claude Code". */
   chatAgentLabel?: string;
   /** An agent session for this card or plan is open right now. */
@@ -374,7 +377,13 @@ type FeedbackState = { label: string; dot: string; text: string };
 
 function feedbackState(fb: Feedback): FeedbackState {
   if (fb.resolved) return { label: "Resolved", dot: "bg-[#0bd972]", text: "text-[#9aa0a6]" };
-  if (fb.type === "question" && fb.answer) return { label: "Answered", dot: "bg-[#0bd972]", text: "text-[#7ee2ad]" };
+  const thread = feedbackThread(fb);
+  if (thread.length && !awaitsAgent(fb)) return { label: "Answered", dot: "bg-[#0bd972]", text: "text-[#7ee2ad]" };
+  if (thread.length) {
+    return fb.sentToAgent
+      ? { label: "Reply sent to the agent", dot: "bg-[#60a5fa]", text: "text-[#93c5fd]" }
+      : { label: "Reply · the agent reads it on its next run", dot: "bg-[#9aa0a6]", text: "text-[#9aa0a6]" };
+  }
   if (fb.read) return { label: "Seen by the agent", dot: "bg-[#0bd972]", text: "text-[#7ee2ad]" };
   if (fb.sentToAgent) return { label: "Sent to the agent", dot: "bg-[#60a5fa]", text: "text-[#93c5fd]" };
   if (fb.type === "issue") return { label: "Open issue · the agent hasn't read it", dot: "bg-[#f84563]", text: "text-[#ff8a9b]" };
@@ -393,6 +402,45 @@ function LinkButton({ children, onClick }: { children: React.ReactNode; onClick:
   );
 }
 
+function ReplyBox({ canSend, onCancel, onSubmit }: { canSend: boolean; onCancel: () => void; onSubmit: (text: string, send: boolean) => void }) {
+  const [text, setText] = useState("");
+  const empty = !text.trim();
+  const submit = (send: boolean) => {
+    if (!empty) onSubmit(text.trim(), send && canSend);
+  };
+  return (
+    <div className="mt-2 rounded-[12px] border border-[rgba(218,220,224,0.14)] bg-black/15 p-2">
+      <textarea
+        autoFocus
+        rows={2}
+        value={text}
+        placeholder="Reply…"
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onCancel();
+          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          submit(event.metaKey || event.ctrlKey);
+        }}
+        className="block w-full resize-none border-none bg-transparent px-1 text-[12.5px] leading-[19px] text-[#e8eaed] outline-none placeholder:text-[#9aa0a6]"
+      />
+      <div className="mt-1 flex items-center justify-end gap-1.5">
+        <Button variant="ghost" size="sm" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button variant={canSend ? "ghost" : "accent"} size="sm" onClick={() => submit(false)} disabled={empty} title="Keep it on the card (Enter)">
+          Save
+        </Button>
+        {canSend && (
+          <Button variant="accent" size="sm" onClick={() => submit(true)} disabled={empty} title={`Send to the agent now (${MOD_NAME}Enter)`}>
+            <ArrowUp size={12} weight="bold" /> Send
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function FeedbackRow({
   fb,
   agentLabel,
@@ -400,6 +448,7 @@ function FeedbackRow({
   onDelete,
   onResolve,
   onResend,
+  onReply,
 }: {
   fb: Feedback;
   agentLabel: string;
@@ -407,10 +456,13 @@ function FeedbackRow({
   onDelete: (id: string) => void;
   onResolve?: (id: string, resolved: boolean) => void;
   onResend?: (fb: Feedback) => void;
+  onReply?: (fb: Feedback, text: string, send: boolean) => Promise<boolean>;
 }) {
   const state = feedbackState(fb);
   const settled = fb.resolved;
-  const canResend = !readOnly && onResend && !fb.resolved && !fb.read && !fb.answer;
+  const canResend = !readOnly && onResend && !fb.resolved && !fb.read && awaitsAgent(fb);
+  const [replying, setReplying] = useState(false);
+  const thread = feedbackThread(fb);
   return (
     <div className={`group flex gap-2.5 py-2.5 ${settled ? "opacity-70" : ""}`}>
       <Avatar
@@ -437,19 +489,39 @@ function FeedbackRow({
           )}
         </div>
         <p className="mt-0.5 select-text whitespace-pre-wrap text-[13px] leading-[20px] text-[#dadce0]">{fb.text}</p>
-        {fb.answer && (
-          <div className="mt-2 border-l-2 border-[rgba(218,220,224,0.14)] pl-2.5">
-            <div className="text-[11.5px] font-medium text-[#9aa0a6]">{agentLabel}</div>
-            <div className="select-text text-[12.5px] leading-[19px] text-[#bdc1c6]">
-              <Md text={fb.answer} fontSize={12.5} color="#bdc1c6" lineHeight={1.55} />
+        {thread.map((message, index) => (
+          <div
+            key={`${message.timestamp}-${index}`}
+            className={`mt-2 border-l-2 pl-2.5 ${message.author === "agent" ? "border-[rgba(218,220,224,0.14)]" : "border-[rgba(218,220,224,0.32)]"}`}
+          >
+            <div className="text-[11.5px] font-medium text-[#9aa0a6]">
+              {message.author === "agent" ? agentLabel : fb.ownerUsername || "You"}
+              {index > 0 && <span className="font-normal"> · {relativeTime(message.timestamp)}</span>}
+            </div>
+            <div className={`select-text text-[12.5px] leading-[19px] ${message.author === "agent" ? "text-[#bdc1c6]" : "text-[#dadce0]"}`}>
+              {message.author === "agent" ? (
+                <Md text={message.text} fontSize={12.5} color="#bdc1c6" lineHeight={1.55} />
+              ) : (
+                <p className="whitespace-pre-wrap">{message.text}</p>
+              )}
             </div>
           </div>
+        ))}
+        {replying && onReply && (
+          <ReplyBox
+            canSend={!!onResend}
+            onCancel={() => setReplying(false)}
+            onSubmit={async (text, send) => {
+              if (await onReply(fb, text, send)) setReplying(false);
+            }}
+          />
         )}
         <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px]">
           <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${state.dot}`} />
           <span className={`min-w-0 truncate ${state.text}`}>{state.label}</span>
           <span className="flex-1" />
           {canResend && <LinkButton onClick={() => onResend!(fb)}>Send to agent</LinkButton>}
+          {!readOnly && onReply && thread.length > 0 && !replying && <LinkButton onClick={() => setReplying(true)}>Reply</LinkButton>}
           {!readOnly && onResolve && (
             <LinkButton onClick={() => onResolve(fb.id, !fb.resolved)}>{fb.resolved ? "Reopen" : "Resolve"}</LinkButton>
           )}
@@ -466,6 +538,7 @@ function FeedbackSection({
   onDelete,
   onResolve,
   onResend,
+  onReply,
 }: {
   feedbacks: Feedback[];
   agentLabel: string;
@@ -473,6 +546,7 @@ function FeedbackSection({
   onDelete: (id: string) => void;
   onResolve?: (id: string, resolved: boolean) => void;
   onResend?: (fb: Feedback) => void;
+  onReply?: (fb: Feedback, text: string, send: boolean) => Promise<boolean>;
 }) {
   const [showResolved, setShowResolved] = useState(false);
   const newestFirst = [...feedbacks].sort((a, b) => b.timestamp - a.timestamp);
@@ -487,6 +561,7 @@ function FeedbackSection({
       onDelete={onDelete}
       onResolve={onResolve}
       onResend={onResend}
+      onReply={onReply}
     />
   );
   return (
@@ -739,6 +814,7 @@ function DetailDrawer({
   runSection,
   onSendToAgent,
   onResendToAgent,
+  onReplyFeedback,
   chatAgentLabel = "the agent",
   chatLive,
 }: DetailDrawerProps) {
@@ -946,6 +1022,7 @@ function DetailDrawer({
           onDelete={onDeleteFeedback}
           onResolve={onResolveFeedback}
           onResend={onResendToAgent}
+          onReply={onReplyFeedback}
         />
         <RunsSection card={card} />
       </div>

@@ -9,3 +9,7 @@ The user leaves feedback on cards from the graph, of three kinds:
 `get_all_feedback` lists what is open, optionally for one plan. Handle every item you are shown; an unanswered question blocks the user.
 
 The user can also send a note straight into an agent chat instead of leaving it on the card. It arrives as `A question about [card: <title> · <card_id>]: <text>` (or "An instruction for", "An issue with"). Treat it the same way, answering in the chat.
+
+## Threads
+
+Feedback is a conversation. The person's text opens it, your first `answer_feedback` call answers it, and the person can reply. A reply opens the item again: `get_all_feedback` returns it with the whole thread (`answer`, then `replies`, oldest first), and the person's latest reply is what you answer, again with `answer_feedback`. Read the thread before answering, so you don't repeat yourself.

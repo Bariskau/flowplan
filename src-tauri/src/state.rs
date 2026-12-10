@@ -181,7 +181,9 @@ pub fn normalize_change_type(raw: &str) -> String {
 }
 
 /// How one card leans on another.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum DependencyKind {
     /// Needs the other card's result: it waits until that card is finished.
@@ -246,7 +248,10 @@ pub const RUN_HISTORY_LIMIT: usize = 10;
 
 impl Card {
     pub fn dependency_kind(&self, id: &str) -> DependencyKind {
-        self.dependency_notes.get(id).map(|note| note.kind).unwrap_or_default()
+        self.dependency_notes
+            .get(id)
+            .map(|note| note.kind)
+            .unwrap_or_default()
     }
 
     /// Dependencies the card must wait for: all but the `informs` ones.
@@ -259,7 +264,8 @@ impl Card {
     /// Drops notes on dependencies the card no longer has.
     pub fn prune_dependency_notes(&mut self) {
         let dependencies = &self.dependencies;
-        self.dependency_notes.retain(|id, _| dependencies.contains(id));
+        self.dependency_notes
+            .retain(|id, _| dependencies.contains(id));
     }
 
     /// Moves the current run into the history before a new one replaces it.
@@ -390,6 +396,65 @@ pub struct Feedback {
     /// Typed into a live agent session when it was sent, not only saved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sent_to_agent: bool,
+    /// The thread after the first exchange, oldest first. The person's text
+    /// opens it and `answer` holds the agent's first answer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<FeedbackReply>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ReplyAuthor {
+    User,
+    Agent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedbackReply {
+    pub author: ReplyAuthor,
+    pub text: String,
+    pub timestamp: u64,
+}
+
+pub const FEEDBACK_REPLY_LIMIT: usize = 4000;
+
+impl Feedback {
+    /// The person spoke last, so the agent owes an answer.
+    pub fn awaits_agent(&self) -> bool {
+        match self.replies.last() {
+            Some(reply) => reply.author == ReplyAuthor::User,
+            None => self.answer.is_none(),
+        }
+    }
+
+    /// The agent's answer: the first one fills `answer`, later ones join
+    /// the thread.
+    pub fn add_agent_answer(&mut self, text: String) {
+        let text: String = text.trim().chars().take(FEEDBACK_REPLY_LIMIT).collect();
+        if self.answer.is_none() && self.replies.is_empty() {
+            self.answer = Some(text);
+        } else {
+            self.replies.push(FeedbackReply {
+                author: ReplyAuthor::Agent,
+                text,
+                timestamp: now_millis(),
+            });
+        }
+        self.read = true;
+    }
+
+    /// The person follows up: the item is open again and waits for the agent.
+    pub fn add_user_reply(&mut self, text: String) {
+        self.replies.push(FeedbackReply {
+            author: ReplyAuthor::User,
+            text: text.trim().chars().take(FEEDBACK_REPLY_LIMIT).collect(),
+            timestamp: now_millis(),
+        });
+        self.read = false;
+        self.resolved = false;
+        self.sent_to_agent = false;
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -1689,6 +1754,7 @@ mod tests {
                 owner_avatar_seed: String::new(),
                 resolved: false,
                 sent_to_agent: false,
+                replies: Vec::new(),
             });
         }
         prune_orphan_feedback(&mut state);
@@ -1784,5 +1850,23 @@ mod tests {
             normalize_project_path("~"),
             Some(home.to_string_lossy().to_string())
         );
+    }
+
+    #[test]
+    fn feedback_thread_tracks_who_owes_an_answer() {
+        let mut feedback: Feedback = serde_json::from_value(serde_json::json!({
+            "id": "f", "cardId": "c", "type": "question", "text": "Why?", "answer": null, "timestamp": 0
+        }))
+        .unwrap();
+        assert!(feedback.awaits_agent());
+        feedback.add_agent_answer("Because.".into());
+        assert_eq!(feedback.answer.as_deref(), Some("Because."));
+        assert!(!feedback.awaits_agent() && feedback.read);
+        feedback.add_user_reply("And then?".into());
+        assert!(feedback.awaits_agent() && !feedback.read);
+        feedback.add_agent_answer("Then this.".into());
+        assert_eq!(feedback.replies.len(), 2);
+        assert_eq!(feedback.replies[1].author, ReplyAuthor::Agent);
+        assert!(!feedback.awaits_agent());
     }
 }

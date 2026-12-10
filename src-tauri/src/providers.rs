@@ -370,13 +370,22 @@ mod tests {
             permission_mode: permission_mode.into(),
             ..Default::default()
         };
-        assert_eq!(launch_args(SessionTool::Codex, &mode("auto")), vec!["--approve-for-me"]);
+        assert_eq!(
+            launch_args(SessionTool::Codex, &mode("auto")),
+            vec!["--approve-for-me"]
+        );
         assert_eq!(
             launch_args(SessionTool::Codex, &mode("bypass")),
             vec!["--dangerously-bypass-approvals-and-sandbox"]
         );
-        assert_eq!(launch_args(SessionTool::Codex, &mode("never")), vec!["-a", "never"]);
-        assert_eq!(launch_args(SessionTool::Agy, &mode("auto")), vec!["--mode", "auto"]);
+        assert_eq!(
+            launch_args(SessionTool::Codex, &mode("never")),
+            vec!["-a", "never"]
+        );
+        assert_eq!(
+            launch_args(SessionTool::Agy, &mode("auto")),
+            vec!["--mode", "auto"]
+        );
         assert_eq!(
             launch_args(SessionTool::Agy, &mode("skip")),
             vec!["--dangerously-skip-permissions"]

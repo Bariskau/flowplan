@@ -13,6 +13,7 @@ import type {
   ProjectHealth,
   CliTool,
 } from "./types";
+import { latestUserText } from "./lib/feedback";
 import * as api from "./lib/api";
 import { X } from "@phosphor-icons/react";
 import {
@@ -261,6 +262,14 @@ function buildSharedSnapshotSignature(snapshot: SharedPlanSnapshot | null) {
       .sort((left, right) => left.timestamp - right.timestamp || left.id.localeCompare(right.id))
       .map(normalizeFeedback),
   });
+}
+
+/** What a resend or reply types into the session: the latest words, with the thread's start for context. */
+function replyForAgent(feedback: Feedback): string {
+  const latest = latestUserText(feedback);
+  if (latest === feedback.text) return feedback.text;
+  const start = feedback.text.length > 120 ? `${feedback.text.slice(0, 117)}…` : feedback.text;
+  return `following up on "${start}": ${latest}`;
 }
 
 function cardToAddPayload(card: Card) {
@@ -2603,7 +2612,27 @@ export default function App() {
     if (id) deliverToAgent({ id, cardId: c, type: t, text: x });
   };
 
-  const handleResendToAgent = async (feedback: Feedback) => deliverToAgent(feedback);
+  // A resend carries the person's latest words, not the thread's first line.
+  const handleResendToAgent = async (feedback: Feedback) => deliverToAgent({ ...feedback, text: replyForAgent(feedback) });
+
+  const handleReplyFeedback = async (feedback: Feedback, text: string, send: boolean): Promise<boolean> => {
+    try {
+      await api.replyFeedback(feedback.id, text);
+    } catch (error) {
+      showToast("Could not save the reply", error instanceof Error ? error.message : String(error), true);
+      return false;
+    }
+    const next: Feedback = {
+      ...feedback,
+      replies: [...(feedback.replies ?? []), { author: "user", text, timestamp: Date.now() }],
+      read: false,
+      resolved: false,
+      sentToAgent: false,
+    };
+    commitFeedbacks(feedbacksRef.current.map((candidate) => (candidate.id === feedback.id ? next : candidate)));
+    if (send) deliverToAgent({ ...next, text: replyForAgent(next) });
+    return true;
+  };
 
   const handleAddFeedback = async (c: string, t: string, x: string): Promise<string | null> => {
     try {
@@ -2997,6 +3026,7 @@ export default function App() {
             planProjectId={plan?.projectId ?? null}
             onSendToAgent={canRunCards && plan && !canvasReadOnly ? (c, t, x) => void handleSendToAgent(c, t, x) : undefined}
             onResendToAgent={canRunCards && plan && !canvasReadOnly ? (fb) => void handleResendToAgent(fb) : undefined}
+            onReplyFeedback={canvasReadOnly ? undefined : handleReplyFeedback}
             onResolveFeedback={(id, resolved) => void patchFeedback(id, { resolved })}
             chatLive={!!terminals.chatTarget(plan?.id, selectedCard.id)}
             chatAgentLabel={TOOL_LABEL[(terminals.chatTarget(plan?.id, selectedCard.id)?.info.tool as CliTool | undefined) ?? defaultAgent]}

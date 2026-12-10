@@ -195,6 +195,7 @@ pub async fn run_server(
         .route("/api/state", get(get_state))
         .route("/api/feedback", post(add_feedback))
         .route("/api/feedback/{id}/answer", post(answer_feedback))
+        .route("/api/feedback/{id}/reply", post(reply_feedback))
         .route(
             "/api/feedback/{id}",
             delete(delete_feedback).patch(update_feedback),
@@ -257,6 +258,7 @@ async fn add_feedback(
         owner_avatar_seed: input.owner_avatar_seed.unwrap_or_default(),
         resolved: false,
         sent_to_agent: false,
+        replies: Vec::new(),
     };
     let id = feedback.id.clone();
     state.feedbacks.push(feedback);
@@ -277,8 +279,34 @@ async fn answer_feedback(
     else {
         return Err(json_error(StatusCode::NOT_FOUND, "Feedback not found"));
     };
-    feedback.answer = Some(input.answer);
-    feedback.read = true;
+    feedback.add_agent_answer(input.answer);
+    state::save_state(&state);
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct ReplyInput {
+    text: String,
+}
+
+/// The person's follow-up in a feedback thread.
+async fn reply_feedback(
+    AxumState(st): AxumState<SharedState>,
+    Path(id): Path<String>,
+    Json(input): Json<ReplyInput>,
+) -> ApiResult {
+    if input.text.trim().is_empty() {
+        return Err(json_error(StatusCode::BAD_REQUEST, "Reply is empty"));
+    }
+    let mut state = st.write().await;
+    let Some(feedback) = state
+        .feedbacks
+        .iter_mut()
+        .find(|feedback| feedback.id == id)
+    else {
+        return Err(json_error(StatusCode::NOT_FOUND, "Feedback not found"));
+    };
+    feedback.add_user_reply(input.text);
     state::save_state(&state);
     Ok(Json(serde_json::json!({ "ok": true })))
 }
