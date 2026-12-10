@@ -7,8 +7,8 @@ import type { Card, FileChange } from "../types";
 import { Folders, Copy, MagnifyingGlass, Compass, Plus, PencilSimple, Flask, Play, TerminalWindow, ChatCircle } from "@phosphor-icons/react";
 import { changeLevel, levelSummary, normalizeChangeType } from "../lib/fileChanges";
 
-export const CW = 240;
-export const CH = 150;
+export const CW = 272;
+export const CH = 164;
 
 const TYPE_ICON: Record<string, React.ElementType> = {
   research: MagnifyingGlass,
@@ -50,7 +50,7 @@ function StatusPill({ status, ready, summary }: { status: string; ready?: boolea
   const style = STATUS_STYLE[status] ?? (ready ? { label: "Ready", dot: "bg-[#0bd972]/60", text: "text-[#0bd972]/85" } : null);
   if (!style) return null;
   return (
-    <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${style.text}`} title={summary ?? style.label}>
+    <span className={`inline-flex items-center gap-1.5 text-[11.5px] font-medium ${style.text}`} title={summary ?? style.label}>
       <span className={`h-[6px] w-[6px] rounded-full ${style.dot}`} />
       {style.label}
     </span>
@@ -148,7 +148,7 @@ function CardNode({ data, isConnectable }: NodeProps & { data: CardNodeData }) {
     >
       {/* ---- Header: type, status, actions ---- */}
       <div className="flex h-[22px] items-center gap-2.5 px-3.5 pt-[15px] box-content">
-        <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#bdc1c6]">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#bdc1c6]">
           {TypeIcon ? <TypeIcon size={11} weight="bold" style={{ color: `rgb(${rgbOf(tc.c)})` }} /> : null}
           {tc.l}
         </span>
@@ -196,13 +196,13 @@ function CardNode({ data, isConnectable }: NodeProps & { data: CardNodeData }) {
 
       {/* ---- Body ---- */}
       <div className="fp-card-body flex flex-1 flex-col gap-1.5 px-3.5 pb-3 pt-2.5">
-        <div className="text-[13.5px] font-semibold leading-[1.35] tracking-[-0.01em] text-[#f1f3f4] [-webkit-line-clamp:2] [-webkit-box-orient:vertical] [display:-webkit-box] overflow-hidden">
+        <div className="text-[14.5px] font-semibold leading-[1.35] tracking-[-0.01em] text-[#f1f3f4] [-webkit-line-clamp:2] [-webkit-box-orient:vertical] [display:-webkit-box] overflow-hidden">
           {card.title}
         </div>
 
         {descTruncated && (
-          <div className="overflow-hidden text-[11.5px] leading-[1.55] [-webkit-line-clamp:3] [-webkit-box-orient:vertical] [display:-webkit-box]">
-            <Md text={descTruncated} fontSize={11.5} color="rgba(189,193,198,0.9)" compact />
+          <div className="overflow-hidden text-[12.5px] leading-[1.55] [-webkit-line-clamp:3] [-webkit-box-orient:vertical] [display:-webkit-box]">
+            <Md text={descTruncated} fontSize={12.5} color="rgba(189,193,198,0.9)" compact />
           </div>
         )}
 
@@ -259,7 +259,7 @@ function CardNode({ data, isConnectable }: NodeProps & { data: CardNodeData }) {
           </div>
         )}
         {changeSummary && (
-          <div className="text-[10px] text-[#9aa0a6]/80" title="Proposed changes by detail level">
+          <div className="text-[10.5px] text-[#9aa0a6]/80" title="Proposed changes by detail level">
             {changedCount} file{changedCount === 1 ? "" : "s"} · {changeSummary}
           </div>
         )}

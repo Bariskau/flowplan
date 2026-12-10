@@ -2812,7 +2812,9 @@ export default function App() {
             data-titlebar
             style={{
               paddingLeft: sidebarCollapsed ? (OVERLAY_TITLEBAR ? 84 : 12) : sidebarWidth + 12,
-              paddingRight: "calc(var(--fp-agent-over, 0px) + 12px)",
+              // Panels lie under the toolbar on macOS; on Linux and Windows they
+              // start below it (see .fp-custom-chrome), so it keeps its width.
+              paddingRight: "calc(var(--fp-toolbar-over, var(--fp-agent-over, 0px)) + var(--fp-toolbar-wc, 0px) + 12px)",
             }}
           >
         {sidebarCollapsed && (
@@ -2901,7 +2903,7 @@ export default function App() {
 
       {histOpen && (histCard || oldCard) && (
         <div
-          className="fp-dock-right fp-dock-glass w-[var(--spacing-fp-drawer)]"
+          className="fp-dock-right fp-dock-glass fp-dock-compare w-[var(--spacing-fp-drawer)]"
           style={{ right: "calc(var(--fp-agent-w, 0px) + var(--spacing-fp-history))" }}
         >
           <CardCompare
@@ -2920,7 +2922,7 @@ export default function App() {
 
       {histOpen && (
         <div
-          className="fp-dock-right fp-dock-glass w-[var(--spacing-fp-history)]"
+          className="fp-dock-right fp-dock-glass fp-dock-history w-[var(--spacing-fp-history)]"
         >
           <HistoryPanel
             entries={history}
@@ -2965,7 +2967,7 @@ export default function App() {
 
       {!histOpen && selectedCard && (
         <div
-          className="fp-dock-right fp-dock-glass w-[var(--spacing-fp-drawer)]"
+          className="fp-dock-right fp-dock-glass fp-dock-card w-[var(--spacing-fp-drawer)]"
         >
           <DetailDrawer
             key={[

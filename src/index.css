@@ -652,9 +652,12 @@ html.fp-vibrancy .fp-shell {
   isolation: isolate;
   overflow: hidden;
   border-radius: 16px;
-  background: #27292a;
+  /* Glass like the panels: the dots and edges blur through. */
+  background: rgba(39, 41, 42, 0.62);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
   box-shadow:
-    inset 0 0 0 1px rgba(218, 220, 224, 0.08),
+    inset 0 0 0 1px rgba(218, 220, 224, 0.12),
     0 1px 2px rgba(0, 0, 0, 0.3),
     0 10px 24px -10px rgba(0, 0, 0, 0.5);
   transition: box-shadow 0.15s cubic-bezier(0.2, 0, 0, 1), background 0.15s;
@@ -668,7 +671,7 @@ html.fp-vibrancy .fp-shell {
   pointer-events: none;
 }
 .fp-card:hover {
-  background: #2b2d2e;
+  background: rgba(48, 50, 52, 0.7);
   box-shadow:
     inset 0 0 0 1px rgba(218, 220, 224, 0.14),
     0 1px 2px rgba(0, 0, 0, 0.3),
@@ -694,7 +697,7 @@ html.fp-vibrancy .fp-shell {
   background: transparent;
   color: rgba(189, 193, 198, 0.8);
   font-family: "JetBrains Mono Variable", ui-monospace, "SF Mono", monospace;
-  font-size: 10px;
+  font-size: 10.5px;
   transition: background 0.12s, color 0.12s;
 }
 button.fp-card-file:hover {
@@ -1335,7 +1338,9 @@ mark.fp-word-removed {
   right: 0;
   z-index: 80;
   display: flex;
+  align-items: center;
   height: 52px;
+  padding-left: 9px;
   -webkit-app-region: no-drag;
 }
 .fp-wc-btn {
@@ -1348,10 +1353,30 @@ mark.fp-word-removed {
   color: rgba(255, 255, 255, 0.6);
   transition: background 0.12s ease, color 0.12s ease;
 }
+/* A hairline sets the window's buttons apart from the app's own. */
+.fp-window-controls::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 16px;
+  bottom: 16px;
+  width: 1px;
+  background: rgba(218, 220, 224, 0.14);
+}
 .fp-wc-btn:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
 .fp-wc-btn:active { background: rgba(255, 255, 255, 0.05); }
 .fp-wc-close:hover { background: #e5484d; color: #fff; }
-/* The rightmost header (toolbar or a docked panel's) leaves room for them. */
-.fp-custom-chrome .fp-main > :last-child [data-titlebar] {
-  padding-right: 140px !important;
+/* Linux and Windows: the title bar row runs the full width of the window,
+   like IntelliJ. Side panels start under it, so their own headers (and close
+   buttons) never sit next to the window buttons. */
+.fp-custom-chrome .fp-main {
+  --fp-toolbar-wc: 150px;
+  --fp-toolbar-over: 0px;
 }
+.fp-custom-chrome .fp-main > .fp-dock-right {
+  top: 52px;
+  box-shadow:
+    inset 1px 0 0 rgba(218, 220, 224, 0.15),
+    inset 0 1px 0 rgba(218, 220, 224, 0.1);
+}
+

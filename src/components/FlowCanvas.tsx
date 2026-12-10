@@ -185,8 +185,8 @@ function DotGlow() {
   return null;
 }
 
-const CW = 240;
-const CH = 140;
+const CW = 272;
+const CH = 154;
 const GX = 60;
 const GY = 32;
 type FlowNode = Node<CardNodeData, "card">;

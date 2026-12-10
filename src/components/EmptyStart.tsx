@@ -12,27 +12,6 @@ const AGENTS: { tool: CliTool; label: string }[] = [
   { tool: "agy", label: "Antigravity" },
 ];
 
-/** Three linked cards: what a plan looks like, drawn small. */
-function PlanGlyph() {
-  return (
-    <svg width="132" height="56" viewBox="0 0 132 56" fill="none" aria-hidden className="mx-auto mb-5 block">
-      <path d="M38 17 C52 17 52 28 66 28 M38 39 C52 39 52 28 66 28 M94 28 H100" stroke="rgba(182,156,255,0.4)" strokeWidth="1.25" />
-      <rect x="2" y="8" width="36" height="18" rx="5" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.12)" />
-      <rect x="2" y="8" width="3" height="18" rx="1.5" fill="#7cb4ff" />
-      <rect x="10" y="14" width="18" height="2.5" rx="1.25" fill="rgba(255,255,255,0.3)" />
-      <rect x="10" y="19" width="12" height="2" rx="1" fill="rgba(255,255,255,0.14)" />
-      <rect x="2" y="30" width="36" height="18" rx="5" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.12)" />
-      <rect x="2" y="30" width="3" height="18" rx="1.5" fill="#c4a8ff" />
-      <rect x="10" y="36" width="14" height="2.5" rx="1.25" fill="rgba(255,255,255,0.3)" />
-      <rect x="10" y="41" width="20" height="2" rx="1" fill="rgba(255,255,255,0.14)" />
-      <rect x="66" y="19" width="28" height="18" rx="5" fill="rgba(139,108,255,0.16)" stroke="rgba(182,156,255,0.45)" />
-      <rect x="73" y="25" width="14" height="2.5" rx="1.25" fill="rgba(220,208,255,0.7)" />
-      <rect x="73" y="30" width="9" height="2" rx="1" fill="rgba(220,208,255,0.3)" />
-      <rect x="100" y="19" width="30" height="18" rx="5" fill="none" stroke="rgba(255,255,255,0.14)" strokeDasharray="3 3" />
-    </svg>
-  );
-}
-
 /**
  * What the canvas shows with nothing to show: a composer. With no plan open,
  * the person picks a project and an agent plans the work there; in an empty
@@ -131,7 +110,6 @@ export default function EmptyStart({
     return (
       <div className="flex h-full items-center justify-center px-8 pb-[8vh]">
         <div className="pointer-events-auto w-full max-w-[440px] text-center">
-          <PlanGlyph />
           <h2 className="m-0 text-[22px] font-semibold tracking-[-0.025em] text-white/92">
             {plan ? "Add the first card" : "Lay out a plan"}
           </h2>
@@ -163,7 +141,6 @@ export default function EmptyStart({
   if (!desktop) {
     return (
       <div className="pointer-events-auto flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-        <PlanGlyph />
         <h2 className="m-0 text-[19px] font-semibold tracking-[-0.02em] text-white/92">{plan ? "This plan has no cards yet" : "No plan open"}</h2>
         <p className="m-0 max-w-[360px] text-[13px] leading-relaxed text-white/45">
           {plan
@@ -180,7 +157,6 @@ export default function EmptyStart({
   return (
     <div className="flex h-full items-center justify-center px-8 pb-[8vh]">
       <div className="pointer-events-auto w-full max-w-[600px]">
-        <PlanGlyph />
         <h2 className="m-0 text-center text-[22px] font-semibold tracking-[-0.025em] text-white/92">
           {plan ? "What goes in this plan?" : "What should we plan?"}
         </h2>
