@@ -2,6 +2,9 @@ import React, { useMemo, useCallback, useRef, useEffect, useState } from "react"
 import { Sheet } from "./ui/Sheet";
 import {
   ReactFlow,
+  Background,
+  BackgroundVariant,
+  useStore,
   useStoreApi,
   useNodesState,
   useEdgesState,
@@ -30,96 +33,144 @@ import CardNode, { type CardNodeData } from "./CardNode";
 
 
 /* ---- Dot grid ----
-   Measured from Google Stitch's canvas: a 16-unit grid that scales with the
-   zoom, dots about 15% of the spacing, and when the spacing would drop under
-   5.5px the grid turns four times coarser (and four times finer past 22px),
-   so it never crowds or vanishes. The viewport is read from the store and
-   written to CSS variables (no React render while panning). A second,
-   brighter copy of the grid lights up under the pointer. */
-const GRID_UNIT = 16;
-const GRID_MIN = 5.5;
-const GRID_MAX = 22;
-const DOT_RATIO = 0.075; // radius / spacing
+   The same grid as Google Stitch's canvas (read from its bundle): React
+   Flow's dot Background with a 16px gap and 2px dots, scaled by a level that
+   jumps 4x as you zoom out (with 10% hysteresis so it doesn't flicker at a
+   boundary), #666 dots, and a second white copy of the grid shown only
+   through a radial mask that follows the pointer, fades in over 500ms and
+   out over 800ms once the pointer rests. */
+const GRID_LEVELS = [
+  { maxZoom: 0.023, gapMultiplier: 64 },
+  { maxZoom: 0.094, gapMultiplier: 16 },
+  { maxZoom: 0.375, gapMultiplier: 4 },
+  { maxZoom: Infinity, gapMultiplier: 1 },
+];
+const levelFor = (zoom: number) => {
+  const index = GRID_LEVELS.findIndex((level) => zoom <= level.maxZoom);
+  return index < 0 ? GRID_LEVELS.length - 1 : index;
+};
+const keepLevel = (zoom: number, current: number) => {
+  const level = GRID_LEVELS[current];
+  const previous = GRID_LEVELS[current - 1];
+  return (level && zoom > level.maxZoom * 1.1) || (previous && zoom < previous.maxZoom * 0.9) ? levelFor(zoom) : current;
+};
+const GLOW_RADIUS = 100;
+const GLOW_FADE_IN = 500;
+const GLOW_FADE_OUT = 800;
+const NO_MASK = "linear-gradient(transparent, transparent)";
 
-function DotGrid({ containerRef }: { containerRef: React.RefObject<HTMLDivElement | null> }) {
+function DotGrid() {
+  const zoom = useStore((state) => state.transform[2]);
+  const [level, setLevel] = useState(() => levelFor(zoom));
+  const next = keepLevel(zoom, level);
+  if (next !== level) setLevel(next);
+  const { gapMultiplier } = GRID_LEVELS[next];
+  const gap = 16 * gapMultiplier;
+  const size = 2 * gapMultiplier;
+  return (
+    <>
+      <Background variant={BackgroundVariant.Dots} gap={gap} size={size} color="#666" bgColor="#202124" />
+      <Background id="dot-glow-bg" className="dot-glow-bg" variant={BackgroundVariant.Dots} gap={gap} size={size} color="#fff" />
+      <DotGlow />
+    </>
+  );
+}
+
+/** Lights the white grid under the pointer through a radial mask. */
+function DotGlow() {
   const store = useStoreApi();
-  const gridRef = useRef<HTMLDivElement>(null);
-
-  // Follow the viewport.
   useEffect(() => {
-    const grid = gridRef.current;
-    if (!grid) return;
-    let last = "";
-    const apply = (transform: [number, number, number]) => {
-      const [x, y, zoom] = transform;
-      let gap = GRID_UNIT * zoom;
-      while (gap < GRID_MIN) gap *= 4;
-      while (gap >= GRID_MAX) gap /= 4;
-      const key = `${x}|${y}|${gap}`;
-      if (key === last) return;
-      last = key;
-      grid.style.setProperty("--fp-grid-gap", `${gap}px`);
-      grid.style.setProperty("--fp-dot-r", `${Math.max(0.5, gap * DOT_RATIO)}px`);
-      grid.style.setProperty("--fp-grid-x", `${x - gap / 2}px`);
-      grid.style.setProperty("--fp-grid-y", `${y - gap / 2}px`);
-    };
-    apply(store.getState().transform);
-    return store.subscribe((state) => apply(state.transform));
-  }, [store]);
+    let layer: HTMLElement | null = null;
+    let rect: DOMRect | null = null;
+    let frame: number | null = null;
+    let glow: { x: number; y: number; alpha: number; lastMove: number; start: number } | null = null;
 
-  // The glow under the pointer; scrolling, zooming or dragging lets it fade slowly.
-  useEffect(() => {
-    const container = containerRef.current;
-    const layer = gridRef.current?.querySelector<HTMLElement>(".fp-bright-dots");
-    if (!container || !layer) return;
-    let idleTimer = 0;
-    let frame = 0;
-    let x = 0;
-    let y = 0;
-    const fade = (slow: boolean) => {
-      window.clearTimeout(idleTimer);
-      layer.classList.toggle("fp-bright-dots--slow", slow);
-      layer.classList.remove("fp-bright-dots--on");
+    const find = () => {
+      if (layer?.isConnected) return layer;
+      rect = null;
+      layer = store.getState().domNode?.querySelector<HTMLElement>(".dot-glow-bg") ?? null;
+      if (layer) {
+        layer.style.maskImage = NO_MASK;
+        layer.style.webkitMaskImage = NO_MASK;
+        layer.style.opacity = "0";
+      }
+      return layer;
     };
-    const onMove = (event: MouseEvent) => {
-      if (event.buttons !== 0) {
-        fade(true);
+    const paint = () => {
+      const element = find();
+      if (!element) return;
+      if (!glow || glow.alpha <= 0.01) {
+        element.style.maskImage = NO_MASK;
+        element.style.webkitMaskImage = NO_MASK;
+        element.style.opacity = "0";
         return;
       }
-      const rect = container.getBoundingClientRect();
-      x = event.clientX - rect.left;
-      y = event.clientY - rect.top;
-      if (!frame)
-        frame = requestAnimationFrame(() => {
-          frame = 0;
-          layer.style.setProperty("--fp-mx", `${x}px`);
-          layer.style.setProperty("--fp-my", `${y}px`);
-          layer.classList.remove("fp-bright-dots--slow");
-          layer.classList.add("fp-bright-dots--on");
-        });
-      window.clearTimeout(idleTimer);
-      idleTimer = window.setTimeout(() => fade(true), 1500);
+      const zoom = Math.max(store.getState().transform[2] || 1, 0.05);
+      const boost = Math.min(Math.max(Math.min(1 / zoom, 6), 1), 4);
+      const a = Math.min(glow.alpha * boost, 1);
+      const mask = `radial-gradient(circle ${GLOW_RADIUS}px at ${glow.x}px ${glow.y}px, rgba(0,0,0,${a}) 0%, rgba(0,0,0,${a * 0.8}) 25%, rgba(0,0,0,${a * 0.4}) 55%, transparent 100%)`;
+      element.style.opacity = "1";
+      element.style.maskImage = mask;
+      element.style.webkitMaskImage = mask;
     };
-    const onWheel = () => fade(true);
-    const onLeave = () => fade(false);
-    container.addEventListener("mousemove", onMove, { passive: true });
-    container.addEventListener("wheel", onWheel, { passive: true });
-    container.addEventListener("mouseleave", onLeave);
+    const tick = () => {
+      if (!glow) {
+        frame = null;
+        return;
+      }
+      const now = performance.now();
+      const sinceMove = now - glow.lastMove;
+      const sinceStart = now - glow.start;
+      if (sinceStart < GLOW_FADE_IN) {
+        const t = sinceStart / GLOW_FADE_IN;
+        glow.alpha = 1 - (1 - t) * (1 - t);
+      } else if (sinceMove > 0) {
+        const t = Math.min(sinceMove / GLOW_FADE_OUT, 1);
+        glow.alpha = 1 - t * t;
+      }
+      paint();
+      if (glow.alpha > 0.01 || sinceStart < GLOW_FADE_IN) frame = requestAnimationFrame(tick);
+      else {
+        glow = null;
+        frame = null;
+        paint();
+      }
+    };
+    const onMove = (event: MouseEvent) => {
+      const element = find();
+      if (!element) return;
+      rect ??= element.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) return;
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const now = performance.now();
+      if (glow) Object.assign(glow, { x, y, lastMove: now });
+      else glow = { x, y, alpha: 0, lastMove: now, start: now };
+      frame ??= requestAnimationFrame(tick);
+    };
+    const forgetRect = () => {
+      rect = null;
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("resize", forgetRect, { passive: true });
+    window.addEventListener("scroll", forgetRect, { passive: true, capture: true });
+    const observer = new ResizeObserver(forgetRect);
+    const startup = [0, 100, 300, 800].map((delay) =>
+      window.setTimeout(() => {
+        const element = find();
+        if (element) observer.observe(element);
+      }, delay),
+    );
     return () => {
-      container.removeEventListener("mousemove", onMove);
-      container.removeEventListener("wheel", onWheel);
-      container.removeEventListener("mouseleave", onLeave);
-      window.clearTimeout(idleTimer);
-      cancelAnimationFrame(frame);
+      startup.forEach(clearTimeout);
+      observer.disconnect();
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("resize", forgetRect);
+      window.removeEventListener("scroll", forgetRect, { capture: true });
+      if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [containerRef]);
-
-  return (
-    <div ref={gridRef} className="react-flow__background fp-dot-grid" aria-hidden>
-      <div className="fp-dots" />
-      <div className="fp-dots fp-bright-dots" />
-    </div>
-  );
+  }, [store]);
+  return null;
 }
 
 const CW = 240;
@@ -688,7 +739,7 @@ function FlowCanvasInner({
         proOptions={{ hideAttribution: true }}
         style={{ background: "transparent" }}
       >
-        <DotGrid containerRef={flowRef} />
+        <DotGrid />
       </ReactFlow>
 
       {/* Context menu */}
